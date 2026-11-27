@@ -121,7 +121,12 @@ mkdir -p "${COMPOSER_HOME}" "${COMPOSER_HOME}/bin" "${COMPOSER_SOURCE}" "${SYMFO
 # ckpt4: version-drift WARN only (single source: gs_version_gate). Reinstall
 # decision stays with the existing content-compare below (behavior unchanged);
 # `|| true` satisfies the set -eE ERR-trap invariant for a discard-decision call.
-gs_version_gate "${GLOBAL_STACK_DOCKER_TOOLS_PATH_VERSIONS}/phpbrew" "${GLOBAL_STACK_PHPBREW_VERSION}" "phpbrew" >/dev/null || true
+# Install mode only: GLOBAL_STACK_PHPBREW_VERSION reaches 02phpbrew alone, so in setup
+# mode (03php*) the pin is empty and the WARN fired on every boot for a reinstall that
+# setup mode never does (startup-prologue.test.sh §82).
+if [ "${PHPBREW_MODE}" = "install" ]; then
+  gs_version_gate "${GLOBAL_STACK_DOCKER_TOOLS_PATH_VERSIONS}/phpbrew" "${GLOBAL_STACK_PHPBREW_VERSION}" "phpbrew" >/dev/null || true
+fi
 # install-tools.sh runs on EVERY install-mode boot: each of its 11 tools carries
 # its own equality gate (skip is network-free), so a composer/castor/mago/… pin
 # bumped alone — up or down — reaches its gate. It used to sit inside the
@@ -199,7 +204,11 @@ if [ "${PHPBREW_MODE}" = "setup" ]; then
     --prefix='PHP' \
     --marker-prefix="php.${PHP_VERSION_AS}" \
     --command='echo -e "**** Installing/Updating ${PACKAGE_NAME} ${PACKAGE_VERSION} ${PACKAGE_COMMAND_SUFFIX}"' \
-    --command='phpbrew --debug --verbose --profile ext install ${PACKAGE_NAME} ${PACKAGE_VERSION} ${PACKAGE_COMMAND_SUFFIX}'
+    --command='_gs_ext_stamp="$(mktemp)"' \
+    --command='phpbrew --debug --verbose --profile ext install ${PACKAGE_NAME} ${PACKAGE_VERSION} ${PACKAGE_COMMAND_SUFFIX}' \
+    --command='global-stack-phpbrew-ext-built.sh "${_gs_ext_stamp}" "${PACKAGE_NAME}"'
+  # ^ phpbrew exits 0 after a failed make (ExtensionInstaller.php passthru), so the
+  #   slot marker waits for a .so newer than the stamp: global-stack-phpbrew-ext-built.sh.
 
   if [ ! -f "${GLOBAL_STACK_DOCKER_TOOLS_PATH_VERSIONS}/php.${PHP_VERSION_AS}" ] || [ "${_php_gate}" = "reinstall" ]; then
     source "/home/${GLOBAL_STACK_DOCKER_USER_ID}/.phpbrew.shellrc" && mkdir -p "${PHPBREW_ROOT}/php/${PHPBREW_PHP}/var/db"  # bash-pitfalls: ignore BP4 — it sources phpbrew's own bashrc, whose exit status is unproven (review-remediation row 54)

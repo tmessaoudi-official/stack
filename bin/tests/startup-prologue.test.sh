@@ -4012,11 +4012,16 @@ printf '\n%b── Section 55: phpbrew install-tools.sh runs on every install-mo
 # SITE's reachability, not the tool gates (those are equality-based and skip
 # without network). The region runs from the phpbrew gate line to the setup
 # block, an anchor pair that brackets the call both before and after the fix.
+# Since §82 (2026-11-27) the gate line sits inside `if [ … = "install" ]; then`, so it
+# is matched at any indentation and that enclosing `if` line is taken with it — a
+# region starting mid-block would end on an unmatched `fi`.
 _P55_START="${DIST_BIN}/phpbrew-bin/global-stack-phpbrew-start.sh"
 _p55_region="$(awk '
-  index($0, "gs_version_gate \"${GLOBAL_STACK_DOCKER_TOOLS_PATH_VERSIONS}/phpbrew\"") == 1 { f = 1 }
+  !f && /^[[:space:]]*gs_version_gate "\$\{GLOBAL_STACK_DOCKER_TOOLS_PATH_VERSIONS\}\/phpbrew"/ {
+    f = 1; if (prev ~ /^if .*; then$/) print prev }
   f && /^if \[ "\$\{PHPBREW_MODE\}" = "setup" \]; then$/ { exit }
-  f { print }' "${_P55_START}")"
+  f { print }
+  { prev = $0 }' "${_P55_START}")"
 assert_pass "55a: extracted install-mode region calls both install-tools.sh and iou.sh (non-vacuity)" \
   bash -c 'grep -q "global-stack-phpbrew-install-tools.sh" <<<"$1" && grep -q "global-stack-phpbrew-iou.sh" <<<"$1"' _ "${_p55_region}"
 _p55_run() { # $1 = phpbrew pin, $2 = phpbrew marker content → echoes the ordered calls
@@ -7553,6 +7558,93 @@ _p80_cfg has-ini
 assert_pass "80i: a php.ini already in the dist-fpm snapshot is never overwritten" \
   bash -c '[[ "$1" == 0 && "$(cat "$2/etc/dist-fpm/php.ini")" == kept-ini ]]' _ "${_P80_RC}" "${_P80_P}"
 rm -rf "${_P80}"
+
+# ─── §81: a php package slot marker needs a BUILT .so (2026-11-27) ─────────
+# phpbrew runs `make` through passthru() under --debug and discards its exit status
+# (ExtensionInstaller.php:70-71), so a failed extension build still "succeeds": the loop
+# wrote php.edge.pkg.17_inotify, php.edge.pkg.26_swoole and php.8.6.pkg.26_swoole with no
+# .so behind them, and php-master printed `Unable to load dynamic library` on every call.
+# Every successful install runs `make clean` … `make install`, so a fresh .so is the
+# success test: the shipped command list stamps before `ext install` and checks after.
+# Runs the SHIPPED --command templates (extracted by anchor) through the REAL engine.
+printf '\n%b── Section 81: php slot marker only after a built .so%b\n' "${C_BOLD}" "${C_RESET}"
+_P81_START="${DIST_BIN}/phpbrew-bin/global-stack-phpbrew-start.sh"
+_P81_HELPER="${DIST_BIN}/phpbrew-bin/global-stack-phpbrew-ext-built.sh"
+# The PHP setup_packages call, from its first line to the last continued line.
+_p81_block() {
+  awk '/^[[:space:]]*global_stack_base_setup_packages \\$/{buf=$0; inb=1; next}
+       inb{buf=buf "\n" $0; if ($0 !~ /\\$/) {if (buf ~ /--prefix=.PHP./) {print buf; exit}; inb=0}}' "${_P81_START}"
+}
+_P81_BLOCK="$(_p81_block)"
+assert_pass "81a: the PHP setup_packages call is found (non-vacuity) and calls the .so check" \
+  bash -c '[[ "$1" == *"--prefix='"'"'PHP'"'"'"* && "$1" == *"global-stack-phpbrew-ext-built.sh"* ]]' _ "${_P81_BLOCK}"
+assert_pass "81b: the .so check runs AFTER \`ext install\`, the stamp BEFORE it" \
+  bash -c 's=$(grep -n "_gs_ext_stamp=" <<<"$1" | head -1 | cut -d: -f1); i=$(grep -n "ext install" <<<"$1" | head -1 | cut -d: -f1); c=$(grep -n "ext-built.sh" <<<"$1" | head -1 | cut -d: -f1); [[ -n "$s" && -n "$i" && -n "$c" && "$s" -lt "$i" && "$i" -lt "$c" ]]' _ "${_P81_BLOCK}"
+assert_pass "81c: the helper is tracked 100755 (core.fileMode=false hides a chmod)" \
+  bash -c '[[ "$(git -C "$1" ls-files -s -- "$2" | cut -d" " -f1)" == 100755 ]]' _ "${REPO_ROOT}" "${_P81_HELPER#"${REPO_ROOT}/"}"
+# $1 = what the stub phpbrew does: build | nothing | old-so-only  → "rc=<n> marker=<content|none>"
+_p81_run() {
+  local d rc=0; d="$(mktemp -d)"; mkdir -p "${d}/versions" "${d}/ext" "${d}/bin"
+  [[ "$1" == old-so-only ]] && { touch "${d}/ext/xdebug.so"; touch -d '2 hours ago' "${d}/ext/xdebug.so"; }
+  printf '#!/bin/bash\necho %q\n' "${d}/ext" >"${d}/bin/php-config"; chmod +x "${d}/bin/php-config"
+  {
+    printf '#!/bin/bash\nset -eE -o pipefail\nsource %q\nsource %q\n' "${_P60_VG}" "${_P61_ENGINE}"
+    # The real failure mode: phpbrew prints the make error and exits 0 anyway.
+    printf 'phpbrew() { echo "make: *** Error 1" >&2; sleep 1; [[ %q == build ]] && touch %q; return 0; }\n' "$1" "${d}/ext/xdebug.so"
+    printf 'PHP_VERSION_AS=8.6\nPHP_INSTALL_PACKAGE_29_XDEBUG_VERSION=3.6.0alpha1\nPHP_CONFIG_PACKAGE_29_XDEBUG_NAME=xdebug\n'
+    printf '%s\n' "${_P81_BLOCK}"
+  } >"${d}/run.sh"
+  env -i PATH="${d}/bin:${DIST_BIN}/phpbrew-bin:${DIST_BIN}/base-bin:/usr/bin:/bin" TMPDIR="${d}" \
+    GLOBAL_STACK_DOCKER_TOOLS_PATH="${d}" GLOBAL_STACK_DOCKER_TOOLS_PATH_ERRORS="${d}/errors" \
+    GLOBAL_STACK_DOCKER_TOOLS_PATH_VERSIONS="${d}/versions" bash "${d}/run.sh" >"${d}/out" 2>&1 || rc=$?
+  printf 'rc=%s marker=%s' "$([[ ${rc} -eq 0 ]] && echo 0 || echo fail)" "$(cat "${d}/versions/php.8.6.pkg.29_xdebug" 2>/dev/null || echo none)"
+  rm -rf "${d}"
+}
+assert_pass "81d: phpbrew exits 0 but builds nothing -> the loop FAILS and writes NO marker" \
+  test "$(_p81_run nothing)" = "rc=fail marker=none"
+assert_pass "81e: a stale .so from an older build does not count -> fails, no marker" \
+  test "$(_p81_run old-so-only)" = "rc=fail marker=none"
+assert_pass "81f: phpbrew builds the .so -> success, marker = the pin" \
+  test "$(_p81_run build)" = "rc=0 marker=3.6.0alpha1"
+# phpbrew also ENABLES the extension when its make failed (H2: php-master had an active
+# inotify.ini and no inotify.so). Left behind, that ini is captured into the sticky
+# var/dist-db baseline by copy-dist-conf.sh's `--ignore-existing` rsync on the first boot
+# that gets past the loop — i.e. right after the documented rollback (empty the pin) — and
+# php then warns `Unable to load dynamic library` on every call. A failed install must
+# remove the inis IT wrote (newer than the stamp) and nothing older.
+# → "rc=<0|fail> new=<gone|kept> old=<gone|kept>"
+_p81_ini_run() {
+  local d rc=0; d="$(mktemp -d)"; mkdir -p "${d}/versions" "${d}/ext" "${d}/bin" "${d}/php/var/db/cli"
+  printf 'extension=gd.so\n' >"${d}/php/var/db/cli/gd.ini"; touch -d '2 hours ago' "${d}/php/var/db/cli/gd.ini"
+  printf '#!/bin/bash\necho %q\n' "${d}/ext" >"${d}/php/php-config"; mkdir -p "${d}/php/bin"; mv "${d}/php/php-config" "${d}/php/bin/"; chmod +x "${d}/php/bin/php-config"
+  {
+    printf '#!/bin/bash\nset -eE -o pipefail\nsource %q\nsource %q\n' "${_P60_VG}" "${_P61_ENGINE}"
+    printf 'phpbrew() { sleep 1; printf "extension=xdebug.so\\n" >%q; return 0; }\n' "${d}/php/var/db/cli/xdebug.ini"
+    printf 'PHP_VERSION_AS=8.6\nPHP_INSTALL_PACKAGE_29_XDEBUG_VERSION=3.6.0alpha1\nPHP_CONFIG_PACKAGE_29_XDEBUG_NAME=xdebug\n'
+    printf '%s\n' "${_P81_BLOCK}"
+  } >"${d}/run.sh"
+  env -i PATH="${d}/bin:${DIST_BIN}/phpbrew-bin:${DIST_BIN}/base-bin:/usr/bin:/bin" TMPDIR="${d}" PHPBREW_PHP_PATH="${d}/php" \
+    GLOBAL_STACK_DOCKER_TOOLS_PATH="${d}" GLOBAL_STACK_DOCKER_TOOLS_PATH_ERRORS="${d}/errors" \
+    GLOBAL_STACK_DOCKER_TOOLS_PATH_VERSIONS="${d}/versions" bash "${d}/run.sh" >"${d}/out" 2>&1 || rc=$?
+  printf 'rc=%s new=%s old=%s' "$([[ ${rc} -eq 0 ]] && echo 0 || echo fail)" \
+    "$([[ -e "${d}/php/var/db/cli/xdebug.ini" ]] && echo kept || echo gone)" \
+    "$([[ -e "${d}/php/var/db/cli/gd.ini" ]] && echo kept || echo gone)"
+  rm -rf "${d}"
+}
+assert_pass "81g: a failed install removes the ini it enabled, and only that one" \
+  test "$(_p81_ini_run)" = "rc=fail new=gone old=kept"
+
+# ─── §82: the phpbrew version WARN belongs to install mode (2026-11-27) ────
+# GLOBAL_STACK_PHPBREW_VERSION reaches only 02phpbrew (install mode). The 03php* (setup
+# mode) boots ran the same gate with an EMPTY pin and printed `WARN: phpbrew version
+# changed (marker=2.2.0 expected=) — reinstalling` on every boot, though nothing
+# reinstalls there (iou.sh is install-only). A WARN that always fires hides a real one.
+printf '\n%b── Section 82: phpbrew version WARN only in install mode%b\n' "${C_BOLD}" "${C_RESET}"
+_p82_gate_lines() { grep -nE '^[[:space:]]*gs_version_gate .*/phpbrew" ' "${_P81_START}" | cut -d: -f1; }
+assert_pass "82a: exactly one phpbrew version-gate call (non-vacuity)" \
+  test "$(_p82_gate_lines | wc -l)" -eq 1
+assert_pass "82b: it sits directly inside an install-mode if" \
+  bash -c 'n=$(grep -nE "^[[:space:]]*gs_version_gate .*/phpbrew\" " "$1" | cut -d: -f1); [[ -n "$n" ]] && awk -v n="$n" '"'"'NR<n && !/^[[:space:]]*#/ && NF {l=$0} NR==n {exit} END {exit !(l ~ /^[[:space:]]*if \[ "\$\{PHPBREW_MODE\}" = "install" \]; then$/)}'"'"' "$1"' _ "${_P81_START}"
 
 # ─── Summary ──────────────────────────────────────────────────────────────
 printf '\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n'
