@@ -34,6 +34,10 @@ stackCatch() {
       printf 'line: %s\ncommand: %s\n' "${line_num}" "${command}" \
         >"${GLOBAL_STACK_DOCKER_TOOLS_PATH_ERRORS}/${GLOBAL_STACK_ERROR_TOKEN}"
     fi
+    # Close fd 200 first: a failure inside the sdkman-locked loop would otherwise park
+    # here holding the shared sdkman lock forever, and every 02sdkman/03java* restart
+    # would wait on it for good (§34o/34p). Closing an fd that is not open is a no-op.
+    exec 200>&-
     # DELIBERATE, see the note at the version gate below: this container stays up on
     # failure so `make login-04android` can inspect it. Do NOT replace with `exit 1`.
     sleep infinity
@@ -87,6 +91,17 @@ echo "sdkman_healthcheck_enable=false" > "${HOME}/.sdkman/etc/config"
 
 source "${HOME}/.sdkman/etc/config"
 
+# Every `sdk use` below rewrites a SHARED tools/sdkman/candidates/<c>/current link (the
+# `@changed stack` check in conf/sdkman/src/sdkman-use.sh tests ${HOME}/.sdkman, which never
+# exists), so this takes the same UNCONDITIONAL sdkman lock as 02sdkman/03java*. Unlocked, it
+# raced 04serverless-framework on quarkus/current on 2026-11-27 and lost (`ln: … Already
+# exists` → errors/android). Released right after the loop; stackCatch closes fd 200 before
+# it parks. Pinned by bin/tests/startup-prologue.test.sh §34l-34p.
+printf '\nAcquiring sdkman lock ...\n'
+exec 200>"${GLOBAL_STACK_DOCKER_TOOLS_PATH_LOCKS}/sdkman.flock"
+flock 200
+printf 'Lock acquired\n'
+
 set +E
 sdk use java "${JAVA_VERSION}"
 set -E
@@ -100,6 +115,8 @@ global_stack_base_setup_packages \
   --command='sdk use ${PACKAGE_NAME} "${PACKAGE_VERSION}"' \
   --command='echo "sdk use ${PACKAGE_NAME} \"${PACKAGE_VERSION}\"" >> "/home/${GLOBAL_STACK_DOCKER_USER_ID}/${GLOBAL_STACK_SHELL_RC_TARGET}"'
 set -E
+printf '\nReleasing sdkman lock\n'
+flock -u 200
 
 # Row 18/19. This script is prologue-EXEMPT (its own stackCatch above, which ends
 # in `sleep infinity` rather than exiting), so it takes the version gate ALONE.

@@ -2465,6 +2465,68 @@ assert_pass "34j: the file states WHY rbenv's lock is unconditional (shared reha
 assert_fail "34k: no commented-out USE_LOCKS guard is left in rbenv either" \
   grep -Eq '^[[:space:]]*#[[:space:]]*(if \[\[ "true" = "\$\{GLOBAL_STACK_USE_LOCKS\}"|fi)[[:space:]]*$' "${_RBL}"
 
+# 2026-11-27 (docs/plans/installed-vs-pinned.plan.md, Part 1): EVERY `sdk use` writes the
+# SHARED tools/sdkman/candidates/<c>/current link — the `@changed stack` check in
+# conf/sdkman/src/sdkman-use.sh tests ${HOME}/.sdkman/<c>/current, which never exists, so
+# `use` rm+ln's the shared link on every boot. 04android and 04serverless-framework ran that
+# loop WITHOUT the lock and hit quarkus/current in the same millisecond: android's `ln` lost
+# (`Already exists`), wrote errors/android, and held 05edge/05stable in Created. So every
+# SDKMAN-loop caller takes the same unconditional sdkman.flock. The set is DISCOVERED (the §19
+# lesson): a new caller is held to the rule without anyone remembering to list it.
+_sdkl_callers() { grep -rlE -- "--prefix='SDKMAN'" "${DIST_BIN}" --include='*.sh' | sort; }
+# Prints one line per violation in FILE (comment lines ignored); empty = compliant.
+_sdkl_violations() {
+  awk -v f="$(basename "$1")" '
+    /^[[:space:]]*#/ { next }
+    /exec 200>"\$\{GLOBAL_STACK_DOCKER_TOOLS_PATH_LOCKS\}\/sdkman\.flock"/ { opened=1; next }
+    opened && /^[[:space:]]*flock 200[[:space:]]*$/ { held=1; next }
+    /^[[:space:]]*flock -u 200/ { held=0; released=NR; next }
+    /--prefix=.SDKMAN./ && !held { print f ":" NR ": SDKMAN loop outside the sdkman lock" }
+    /^[[:space:]]*sdk use java/ && !held { print f ":" NR ": sdk use java outside the sdkman lock" }
+    /--prefix=.SDKMAN./ { last=NR }
+    /^sleep infinity/ { sl=NR }
+    END {
+      if (last && released < last) print f ": lock not released after the last SDKMAN loop"
+      if (sl && released > sl) print f ": lock released only after the final sleep infinity"
+    }' "$1"
+}
+_sdkl_floor() { [[ $(_sdkl_callers | wc -l) -ge 4 ]]; }
+_sdkl_gated() {
+  local f
+  while read -r f; do grep -B3 'exec 200>.*sdkman\.flock' "${f}" | grep -q USE_LOCKS && return 0; done < <(_sdkl_callers)
+  return 1
+}
+assert_pass "34l: >= 4 SDKMAN-loop callers discovered (non-vacuity: sdkman, android, serverless, alltogether)" _sdkl_floor
+_sdkl_bad=""
+while read -r _f; do _sdkl_bad+="$(_sdkl_violations "${_f}")"$'\n'; done < <(_sdkl_callers)
+_sdkl_bad="$(grep -v '^$' <<<"${_sdkl_bad}" || true)"
+assert_pass "34m: every SDKMAN loop and \`sdk use java\` runs inside the sdkman lock, released before sleep infinity${_sdkl_bad:+ — ${_sdkl_bad//$'\n'/; }}" \
+  test -z "${_sdkl_bad}"
+assert_fail "34n: no caller gates its sdkman flock on GLOBAL_STACK_USE_LOCKS" _sdkl_gated
+# Deadlock guard: android's handler parks in `sleep infinity` instead of exiting, so a failure
+# INSIDE the locked loop would keep fd 200 — and the sdkman lock — open forever, and every
+# 02sdkman/03java* restart would then wait on it for good. It must close fd 200 first.
+_ANDS="${DIST_BIN}/android-bin/global-stack-android-start.sh"
+assert_pass "34o: android's error handler closes fd 200 before its sleep infinity" \
+  bash -c 'awk "/^stackCatch\\(\\)/{s=1} s&&/^}/{exit} s" "$1" | grep -v "^[[:space:]]*#" | grep -B8 "sleep infinity" | grep -q "exec 200>&-"' _ "${_ANDS}"
+_sdkl_probe() {
+  # Behavioural: a failure INSIDE the locked region must not leave the lock held. Run the
+  # shipped handler (extracted by anchor) in a child that takes a lock on a throwaway file,
+  # fails, and parks; then try to take the same lock from outside within 3 s.
+  local d; d="$(mktemp -d)"; local h="${d}/handler.sh"
+  awk '/^stackCatch\(\) \{/{s=1} s{print} s&&/^}/{exit}' "${_ANDS}" >"${h}"
+  [[ -s "${h}" ]] || { rm -rf "${d}"; return 2; }
+  sed -i 's/^\([[:space:]]*\)sleep infinity/\1sleep 30/' "${h}"
+  ( export GLOBAL_STACK_DOCKER_TOOLS_PATH="${d}" GLOBAL_STACK_DOCKER_TOOLS_PATH_ERRORS="${d}" GLOBAL_STACK_ERROR_TOKEN=android
+    source "${h}"; exec 200>"${d}/sdkman.flock"; flock 200; stackCatch 1 99 'probe' ) >/dev/null 2>&1 &
+  local pid=$!; sleep 1
+  local rc=0; flock -w 3 "${d}/sdkman.flock" true || rc=1
+  # Children first: the parked `sleep` would otherwise be orphaned and outlive the test.
+  pkill -P "${pid}" 2>/dev/null; kill "${pid}" 2>/dev/null; wait "${pid}" 2>/dev/null
+  rm -rf "${d}"; return "${rc}"
+}
+assert_pass "34p: behavioural — android's parked handler does not keep the sdkman lock" _sdkl_probe
+
 # ─── §35: container timezones (2026-09-10) ──────────────────────────────────
 # Measured on a live stack: every stack container reported CEST except four.
 #   it-tools     TZ unset,     tzdata present -> plain UTC

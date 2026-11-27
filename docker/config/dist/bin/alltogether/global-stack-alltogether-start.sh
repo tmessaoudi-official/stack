@@ -84,6 +84,15 @@ echo "sdkman_healthcheck_enable=false" > "${HOME}/.sdkman/etc/config"
 
 source "${HOME}/.sdkman/etc/config"
 
+# Every `sdk use` here rewrites a SHARED tools/sdkman/candidates/<c>/current link, so this takes
+# the same UNCONDITIONAL sdkman lock as 02sdkman/03java* (2026-11-27: 04android and
+# 04serverless-framework raced on quarkus/current unlocked). Released right after the loop; the
+# prologue's handler exits on failure, which closes fd 200. Pinned by startup-prologue.test.sh §34l-34n.
+printf '\nAcquiring sdkman lock ...\n'
+exec 200>"${GLOBAL_STACK_DOCKER_TOOLS_PATH_LOCKS}/sdkman.flock"
+flock 200
+printf 'Lock acquired\n'
+
 set +E
 sdk use java "${JAVA_VERSION}"
 set -E
@@ -97,6 +106,8 @@ global_stack_base_setup_packages \
   --command='sdk use ${PACKAGE_NAME} "${PACKAGE_VERSION}"' \
   --command='echo "sdk use ${PACKAGE_NAME} \"${PACKAGE_VERSION}\"" >> "/home/${GLOBAL_STACK_DOCKER_USER_ID}/${GLOBAL_STACK_SHELL_RC_TARGET}"'
 set -E
+printf '\nReleasing sdkman lock\n'
+flock -u 200
 
 global-stack-base-init-mkcert.sh
 global-stack-nvm-eval-yarnrc.sh
