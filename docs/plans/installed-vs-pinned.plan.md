@@ -2,17 +2,15 @@
 
 ## Status
 
-- State: Part 1 done + live-verified (W1); Part 2 implemented + tested, W2 restart pending; Part 3 pending. Nothing committed.
-- Part 2 evidence: §81 (marker needs a .so newer than a pre-install stamp; 5 red before, sabotage S1-S4 red on
-  the predicted asserts) + §82 (phpbrew WARN install-mode only); `check-php-slots.sh` (scratchpad) resolves both
-  services through make → SLOTS OK, its sabotage (edge slot 17 dropped) red; env-update --check: 5 new pins SKIP,
-  0 ERROR; env-scan propagated 0 Dockerfile values; check-compose, coverage, open-all-envs, image-versions green.
-- One-time cleanup 2026-11-27 ~22:15: removed 3 lying markers + php-master's ACTIVE `inotify.ini` (var/db,
-  var/db/cli, var/db/fpm — php loads the per-SAPI dirs). Backup + MANIFEST.md5 + RESTORE.txt in
-  var/claude/cleanup-php-markers-2026-11-27/. php-master `php -v` now warning-free. Commented swoole/xdebug/
-  phalcon inis (by-design shape) left in place.
-- Part 1 evidence: startup-prologue.test.sh 1129/1129 (§34l-34p new; red 3/1129 before the fix); sabotage 6/6 red on
-  the guarding assertion, restores cmp-exact; shellcheck warnings identical to HEAD.
+- State: Part 1 = `1c66214`, Part 2 = `41e3f40` (both live-verified, W1/W2 done); Part 3 = the commit that carries this
+  line. Milestone panel: pending, on that frozen commit. All unpushed (spec mode: push on request).
+- Part 3 evidence: `bin/tests/env-installed.test.sh` 53/53 (written first: 41 red before the checker existed; 5e/5g, 5h
+  and 6g red before their fixes — 6g found a real leak: the env filter matched `_VERSION` as a SUBSTRING, so a key like
+  X_VERSIONLESS_TOKEN reached the kept work dir; suffixes are now anchored); 16 sabotage mutants each red on the
+  guarding assert, restores cmp-exact (5f and 5b have no mutant). Live:
+  374 marker files = 374 rows, 370 OK, 0 BROKEN/FAILED/CONFLICT/MISSING/PENDING, slot rows = `*.pkg.*` file counts for
+  all 13 runtimes; the state join covers 43/43 services; filtered inputs hold no secrets; shellcheck, shfmt,
+  bash-pitfalls clean; makefile-posix 10/10, claude-rules-paths 84/84.
 - Started: 2026-11-27
 - Size: Large (3 parts, startup scripts + .env + a new bin/ script)
 - Certification: advisor() at every 3C/6C gate + executable evidence; ONE three-lens panel at the end on a frozen commit
@@ -94,8 +92,16 @@ the live swoole/inotify lying markers were removed by the 2026-11-27 cleanup. Su
 - Part 3: suite green; live run: OK rows for 8.4/8.5/8.6/edge slots, no BROKEN (cleanup done), fixture-proven BROKEN.
 
 ## Known issues
-- UNCERTIFIED-BY-EXECUTION until W1/W2: container bring-up with the lock and the new pins. W1's paired 05edge+05stable
-  start is the real concurrency exercise (android restarting alone only proves the lock code runs).
+- UNCERTIFIED-BY-EXECUTION: a COLD start with the sdkman lock (W1 proved a warm paired start); the ext-built failure
+  path against a real failed phpbrew build (stub only; W2 was 12/12 successes).
+- Part 3 limits (by design, v1): no artifact check for node/java/python/ruby slots; caddy, phpmyadmin, android.sdk are
+  UNCHECKED (computed expected value); android.cli is UNCLAIMED (written by the sync script, no gate site). The
+  PENDING-RESTART and INSTALLING were also proven on LIVE compose + container state through a shadow tools dir (one
+  marker altered, one success token removed); PENDING-RECREATE, PENDING-REBUILD and FAILED on fixtures only. OK means
+  INSTALLED (marker == pin, artifact present), not healthy. INSTALLING reads `successes/<GLOBAL_STACK_ERROR_TOKEN>`, which
+  the three web servers do not write (they share `successes/web-server`); none of them owns a row today.
+- [2026-11-27] Follow-up, NOT from this plan: `bin/tests/local-registry.test.sh` reds 6/126 (3.8, 3.10, 5.7, 5.9 x3 —
+  soft/hard-restart wrapper checks) with the HEAD Makefile too, so not caused by the Part 3 Makefile edit; not bisected.
 - Lock wait: on a WARM boot the new callers wait seconds; on a COLD start 03java* hold sdkman.flock for their whole
   install, so android/serverless/05* queue behind them (minutes). Accepted: correctness over speed (2026-09-10 ruling).
 - [2026-11-27] Residual unlocked `sdk use` writers, human-triggered, NOT boot-time: (a) an INTERACTIVE shell in
@@ -110,3 +116,4 @@ the live swoole/inotify lying markers were removed by the 2026-11-27 cleanup. Su
 - [2026-11-27 20:30] AGREED: PHP 8.6/edge ext policy: released/pre-release tags first, annotated HEAD sha only where no tag passes the build probe
 - [2026-11-27 20:30] AGREED: sdkman race fix: android, serverless-framework and alltogether take tools/locks/sdkman.flock around their SDKMAN loop; the per-container current overlay is not touched
 - [2026-11-27 20:30] AGREED: Certification: advisor() per 3C/6C gate + executable evidence; one three-lens panel at the end on a frozen commit
+- [2026-11-27 23:32] AGREED: Close-out = commit Part 3 (bare commit from a prepared index, exec bits checked) + ONE three-lens panel on the frozen commit, DEFERRED by the user to a later session (rate limit); nothing committed until then

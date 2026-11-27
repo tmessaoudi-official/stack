@@ -21,6 +21,9 @@ paths:
   - "bin/tests/env-guard.test.sh"
   - "bin/tests/profile-shell.test.sh"
   - "bin/tests/claude-fullauto-shell.test.sh"
+  - "bin/env-installed.sh"
+  - "bin/lib/env-installed/**"
+  - "bin/tests/env-installed.test.sh"
 ---
 
 # Host-side tooling — small test suites and the scripts they cover
@@ -75,3 +78,13 @@ Split out of `CLAUDE.md` by `/rules-split` on 2026-10-09: the text below is unch
   ```
 - **`docker-cli` target**: central dispatcher — assembles `${GLOBAL_STACK_DOCKER_CLI} ${FLAGS} ${EXEC} ${EXEC_FLAGS} ${SERVICE} ${CONTAINER_COMMAND}`
 - `local.Makefile` extends via `-include local.Makefile`; uses `create-paths::` double-colon for additive extension
+
+## `bin/env-installed.sh` / `make check-installed` — pinned vs installed (2026-11-27)
+
+`docs/plans/installed-vs-pinned.plan.md` Part 3. Answers "after a `.env` update, which pins are actually installed?" by DERIVING every row from the code that writes the marker — no tag in `.env`:
+- **runtime** `<rt>.<AS>` for each service with `<MGR>_MODE=setup` (php → `PHP_VERSION_NAME`, edge also `php.edge.build`; python/ruby pins are resolved at boot, so `3` matches `3.15.2`); **slot** `<rt>.<AS>.pkg.<slot>` by the exact rule of `global-stack-base-setup-packages.sh` (NAME set and not `dummy`, VERSION set); **tool** every `gs_version_gate` call site whose marker path and expected value are plain `${VAR}` (`#v` and in-file `X_LATEST=${GLOBAL_STACK_…}` aliases resolved), parsed at run time. caddy, phpmyadmin and android.sdk compute their expected value → `UNCHECKED`; a site whose pin no enabled service carries (httpd/nginx modsecurity today) is listed `inactive`.
+- **Pins are read as `make up` gives them**: `config --format json` through `env -i … make … docker-cli`, filtered IN the pipe to version/mode/package keys (the raw config holds every password; the kept inputs, `GS_EI_KEEP_WORK=1`, contain none). A pin only a Dockerfile `ARG` carries (hurl) comes from `config --environment` and reads `PENDING-REBUILD`. It WARNs when `.env` is newer than `.env.local` (run env-scan first).
+- **Moved pin → which action**: the service's `config --hash '*'` vs its container's `com.docker.compose.config-hash` label decides `PENDING-RECREATE` (`make up` — W2 proved a restart does not deliver a compose-env pin) vs `PENDING-RESTART`; an error token reads `FAILED`, running without its success token `INSTALLING`.
+- **Artifacts** (v1): the runtime dir (phpbrew/php, nvm, sdkman java, pyenv, rbenv, `fvm/cache/versions`) and each PHP slot's `.so` (`pecl_http` → `http.so`); marker == pin with no artifact is `BROKEN`, the lying-marker shape of 2026-11-27. node/java/python/ruby slots have no artifact check (`-`).
+- Exit 1 on BROKEN / FAILED / CONFLICT, 2 on no data (zero services, bad JSON, unknown flag) — never a green table from a failed make. Live 2026-11-27: 374 marker files = 374 rows, 370 OK, slot rows = `*.pkg.*` files for all 13 runtimes, ~8 s.
+- `bin/tests/env-installed.test.sh` (offline fixtures through `--compose-json/--dotenv/--states/--tools-dir/--code-root`) also classifies the REAL gate sites both ways: a new `gs_version_gate` call the checker cannot classify reds 8c, the structural count (8 runtime/slot sites) reds 8e, and 8g pins the exact unchecked set. 6e-6g put a password in the fixture config and assert it reaches neither output nor the kept work dir (it caught a substring filter). 16 sabotage mutants red.

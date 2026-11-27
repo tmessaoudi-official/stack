@@ -278,6 +278,7 @@ make down-n-rebuild-force-recreate
 # Env sync / audit
 bin/env-scan.sh --profile=true       # Sync + show timing
 docker compose --env-file .env.local config -q   # Validate compose resolution (-q: never print expanded env_file)
+make check-installed                 # which .env.local pins are INSTALLED (markers + artifacts) and what each pending one needs
 make check-image-versions            # WARN if a .env image pin drifted from a Dockerfile ARG
                                      # (built image stale; auto-run as a non-fatal preflight of `up`)
 
@@ -303,6 +304,7 @@ make start-local-registry create-buildx-builder  # NEW cert + daemon restart + b
 - **env-update fetcher coverage**: `bash bin/tests/env-update-coverage.test.sh` — static, <1 s; every fetcher sourced, dispatchable and known to `open-all-envs.sh` → `.claude/rules/env-update.md`
 - **Makefile portability tests**: `bash bin/tests/makefile-posix.test.sh` — recipes run under dash (no `source`, no `&>`); every `make <target>` a recipe names exists → `.claude/rules/host-tooling.md`
 - **bake-target gate tests**: `bash bin/tests/check-bake-targets.test.sh` — the fatal zero-target preflight of `make build` → `.claude/rules/host-tooling.md`
+- **pinned-vs-installed checker tests**: `bash bin/tests/env-installed.test.sh` — offline fixtures for every status, plus both-ways coverage of the real `gs_version_gate` call sites → `.claude/rules/host-tooling.md`
 - **image-version preflight tests**: `bash bin/tests/check-image-versions.test.sh` — active env file vs Dockerfile `ARG` drift, and its vacuity guards → `.claude/rules/host-tooling.md`
 - **wait-healthy tests**: `bash bin/tests/wait-healthy.test.sh` — the `wait-healthy` target against a stub `docker` (~15 s) → `.claude/rules/host-tooling.md`
 - **local registry lifecycle tests**: `bash bin/tests/local-registry.test.sh` — `bin/local-registry.sh` per container state, the Makefile wiring, and the `global-stack-make-exec.sh` wrapper driving a sandbox copy of the Makefile against a stub `docker` → `.claude/rules/host-tooling.md`
