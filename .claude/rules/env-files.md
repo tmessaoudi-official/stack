@@ -56,3 +56,14 @@ HERE, not in `CLAUDE.md`.
 
 - **LOCAL port range**: `GLOBAL_STACK_LOCAL_*_PORT_*` use host range **41700–41899** (200 slots). Standard `GLOBAL_STACK_*_PORT_*` use 42700–42899. Next free LOCAL slot: 41720 (41719 is taken — the `…_TWES_IN_PORT_41719=41719` line of `.env.local`).
 - **LOCAL port var names for `local.05php8-5-...`**: the 7 port vars use SHORT form (`..._RUBY_N_RUST_N_PYTHON_N_JAVA_N_...`, no version suffixes), but `ALLTOGETHER_NAME` uses the LONG form with `05` prefix (`GLOBAL_STACK_LOCAL_05PHP8_5_N_NODE24_N_RUBY4_N_RUST_N_PYTHON3_N_JAVA27_N_ANDROID_N_FLUTTER3_41_9_ALLTOGETHER_NAME`). Pattern: env vars (short) vs healthcheck token (long).
+
+## From CLAUDE.md § Key Scripts — bin/env-scan.sh (moved 2026-11-28)
+
+(Moved whole from `CLAUDE.md` on 2026-11-28, `docs/plans/claude-md-size.plan.md` tranche 2: the text is
+unchanged, and `CLAUDE.md` keeps a summary, the **TTY behavior** line and the full-reference pointer. A "§" reference in it names a `CLAUDE.md` section.)
+
+**v1.0.0 (stable baseline)** — run `--version` to confirm. 8-phase pipeline: parse args → build source index → scan docker sources → detect conflicts → **backup pre-flight** → sync env files → propagate to Dockerfiles (+ Dockerfile backup) → retention prune + cleanup.
+
+Propagation is automatic: any `ARG VAR=value` line in a Dockerfile whose value diverges from the canonical `.env` value is rewritten in-place. Vars with `${` in their `.env` value are skipped (expansion-dependent). Vars matching `_GS_ES_PATTERN_CONFLICT_IGNORE` are protected.
+
+**Key flags** (workflow-critical): `--dry-run` (report only), `--sync-values=false` (preserve dest values), `--profile=true` (show timing), `--no-fail` (always exit 0), `--backup-keep=<N>` (default 10), `--backup-purge=true`. See full reference for all flags.

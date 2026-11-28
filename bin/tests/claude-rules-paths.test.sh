@@ -17,16 +17,26 @@
 # machine-local .git/info/exclude would still count), so a clean clone without
 # docker/images/local.* or projects/.claude stays green.
 #
-# Every run also proves the checker can fire: built-in fixtures (dead glob, directory-only glob,
-# missing/unclosed frontmatter, empty paths list, stale index line) must each be flagged.
+# A fourth, about CLAUDE.md itself: it is always loaded, and Claude Code warns once the instruction
+# files of a session total 150,000 chars. Every lesson added here instead of in a rules file spends
+# that budget, and nothing said so until the banner came back three weeks after the split
+# (2026-11-28: 66,743 chars, total 150,086). § 4 holds CLAUDE.md under a ceiling. The hard maximum
+# with the five global files as measured that day (83,343) is 66,657; 62,000 leaves them ~4.6k.
+# LIMIT: only this repo's share is guarded — the global files can still cross the total alone.
 #
-# Seams: GS_RULES_ROOT (repo root), GS_RULES_DIR (rules dir), GS_RULES_CLAUDE_MD (index file).
+# Every run also proves the checker can fire: built-in fixtures (dead glob, directory-only glob,
+# missing/unclosed frontmatter, empty paths list, stale index line, a file one char over a ceiling,
+# a multibyte file a byte count would over-read) must each be flagged.
+#
+# Seams: GS_RULES_ROOT (repo root), GS_RULES_DIR (rules dir), GS_RULES_CLAUDE_MD (index file),
+# GS_RULES_CLAUDE_MD_MAX (the ceiling, in characters).
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${GS_RULES_ROOT:-$(cd "${SCRIPT_DIR}/../.." && pwd)}"
 RULES_DIR="${GS_RULES_DIR:-${REPO_ROOT}/.claude/rules}"
 CLAUDE_MD="${GS_RULES_CLAUDE_MD:-${REPO_ROOT}/CLAUDE.md}"
+CLAUDE_MD_MAX="${GS_RULES_CLAUDE_MD_MAX:-62000}"
 
 PASS=0
 FAIL=0
@@ -170,6 +180,32 @@ check_index() {
   printf 'INDEXED %s\n' "${n}"
 }
 
+# count_chars <file> — CHARACTERS, not bytes: the limit is on characters and CLAUDE.md holds
+# multibyte ones (—, →, §), so a byte count over-reads it by ~600. The locale is pinned because
+# GNU wc -m counts bytes under LC_ALL=C; § 4's multibyte fixture reds a run where it still does.
+count_chars() {
+  LC_ALL=C.UTF-8 wc -m <"$1" | tr -d '[:space:]'
+}
+
+# check_size <file> <max> — `SIZE-OK <n> <max>`, `SIZE-BAD <n> <max>`, or `SIZE-ERR <why> <max>`
+# when there is no count to compare: an empty count is 0 to `[[ -le ]]`, so without this an absent
+# CLAUDE.md read as "within its ceiling".
+check_size() {
+  local n
+  if [[ ! -r $1 ]]; then
+    printf 'SIZE-ERR unreadable %s\n' "$2"
+    return
+  fi
+  n=$(count_chars "$1")
+  if [[ ! ${n} =~ ^[0-9]+$ ]]; then
+    printf 'SIZE-ERR uncounted %s\n' "$2"
+  elif [[ ${n} -le $2 ]]; then
+    printf 'SIZE-OK %s %s\n' "${n}" "$2"
+  else
+    printf 'SIZE-BAD %s %s\n' "${n}" "$2"
+  fi
+}
+
 printf '\n%bclaude-rules-paths%b\n' "${C_BOLD}" "${C_RESET}"
 
 # ── 1. The real rules directory ────────────────────────────────────────────────────
@@ -239,6 +275,26 @@ FXOUT=$(check_index "${FX}/CLAUDE.md" "${FX}/rules")
 expect "index glob absent from the file flagged" '^BAD-INDEX good\.md shows gone/\*\*, not in its paths:$'
 expect "index line for a missing file flagged" '^BAD-INDEX ghost\.md listed in CLAUDE\.md but absent$'
 expect "rules file without an index line flagged" '^BAD-INDEX dead\.md has no index line in CLAUDE\.md$'
+
+# ── 4. CLAUDE.md size ceiling ──────────────────────────────────────────────────────
+printf '\n%b── 4. CLAUDE.md size ceiling ──%b\n' "${C_BOLD}" "${C_RESET}"
+SIZE=$(check_size "${CLAUDE_MD}" "${CLAUDE_MD_MAX}")
+read -r SIZE_VERDICT SIZE_N SIZE_MAX <<<"${SIZE}"
+case ${SIZE_VERDICT} in
+  SIZE-OK) ok "CLAUDE.md is ${SIZE_N} chars, within the ${SIZE_MAX}-char ceiling ($((SIZE_MAX - SIZE_N)) left)" ;;
+  SIZE-BAD) ko "CLAUDE.md is ${SIZE_N} chars, over the ${SIZE_MAX}-char ceiling by $((SIZE_N - SIZE_MAX)) — move text into .claude/rules/<area>.md (§ Gotchas intake rule); do not raise the ceiling" ;;
+  *) ko "CLAUDE.md could not be measured (${SIZE}) — § 4 checked nothing" ;;
+esac
+# 6 characters + newline = 7 characters in 13 bytes
+printf 'é—→§ab\n' >"${FX}/multibyte.md"
+FXOUT=$(
+  check_size "${FX}/multibyte.md" 7
+  check_size "${FX}/multibyte.md" 6
+  check_size "${FX}/absent.md" 7
+)
+expect "characters are counted, not bytes, and a file AT its ceiling passes" '^SIZE-OK 7 7$'
+expect "a file one char over its ceiling is flagged" '^SIZE-BAD 7 6$'
+expect "a file that cannot be read is an error, not an empty file within its ceiling" '^SIZE-ERR unreadable 7$'
 
 # ── Summary ──────────────────────────────────────────────────────────────────────────
 TOTAL=$((PASS + FAIL))

@@ -128,11 +128,7 @@ Reports and review outputs go to `var/claude/**` (gitignored via the blanket `/v
 
 ## The container-era bootstrap is GONE (removed 2026-08-18)
 
-`scripts/claude-bootstrap/` — a `SessionStart` hook for remote containers that started with an empty `~/.claude` — is deleted: its `install.sh` did an unconditional `cp -f` of a stale framework copy over `~/.claude/CLAUDE.md`, from every sibling repo that shipped it. `~/.claude/` is now the developer's own persistent install and **this repo never writes it**, and nothing that exists there is duplicated here (global-is-reference ruling, 2026-08-18): the hooks source the GLOBAL `log-helpers.sh` (no-op stub when absent), session handoffs are the GLOBAL PreCompact hook's job (`~/.claude/hooks/precompact-handoff.sh`, into the developer's memory pipeline that SessionStart reads back), and `BLAST-RADIUS.md` lives at `docs/BLAST-RADIUS.md` because the global copy lacks the /stack-specific radii. Everything under `var/` is gitignored scratch.
-
-- **`.claude/settings.json` cannot be written by Claude** (classifier-blocked — it is Claude's own permission surface). Route: hand the developer a single `! bash /tmp/<script>.sh` that does the `jq` transform, validates it, backs up the original and commits the result.
-- **The `PostToolUse` lint hooks are live here** — `shellcheck`, `hadolint`, `yamllint`, `shfmt` and `yamlfmt` are installed on this machine (verified 2026-08-18); do not cite the old "they silently no-op in the container" caveat as a reason to skip linting.
-- **Permissions** (§ "No permission denies"): while the project permission swap is armed on this machine, even the three `env-update --apply` asks are removed from the live file (originals saved in `~/.claude/projects/-stack/state/permission-profile-project-added.json`, restored by `bash ~/.claude/bin/permission-swap-project.sh off`). Nothing therefore *mechanically* blocks a destructive stack command; `docs/BLAST-RADIUS.md` § the `/stack` table carries that weight by discipline.
+`~/.claude/` is the developer's own persistent install and **this repo never writes it**; nothing that exists there is duplicated here (global-is-reference ruling, 2026-08-18). **`.claude/settings.json` cannot be written by Claude** (classifier-blocked): hand the developer a single `! bash /tmp/<script>.sh`. While the project permission swap is armed, nothing *mechanically* blocks a destructive stack command — `docs/BLAST-RADIUS.md` § the `/stack` table carries that weight by discipline. What the bootstrap was, the live `PostToolUse` lint hooks and the permission-swap detail → `.claude/rules/claude-config.md`
 
 ## What This Project Is
 
@@ -156,9 +152,9 @@ Services live in `docker/images/<tier><name>/` and are numbered by build depende
 | `05*` | Combined all-in-one images (`05stable` / `05edge`) | All tier 03 runtimes in one container |
 | `local.*` | Machine-specific custom images (git-ignored) | Project-specific variants |
 
-> **Tier-prefix rule**: the number encodes build-dependency order, nothing else. Four services install nothing into `tools/` despite their tier-02 prefix (`02dpage-pgadmin4`, `02keycloak-keycloak`, `02sonarqube`, `02mongoclient`) — placed there for dependency ordering; `04phpmyadmin` is pgadmin's functional twin in a different tier. Don't infer install behavior from the prefix.
+> **Tier-prefix rule**: the number encodes build-dependency order, nothing else — don't infer install behavior from the prefix; the four tier-02 services that install nothing into `tools/` → `.claude/rules/docker-images.md`
 
-**Build chain**: images build `FROM` the local registry (`local-global-stack-registry.local:5000`). Run `make start-local-registry create-buildx-builder` before the first build, once the alias resolves (`127.0.0.1 local-global-stack-registry.local` in `/etc/hosts`, `templates/tips/docker-local-registry.md`; `start-local-registry` refuses before touching anything otherwise). Both are needed: the builder image COPYs the registry cert, so a new cert is only trusted after the builder is rebuilt. After that, every target that builds or brings the stack up (`make up` included) runs `ensure-local-registry` (`bin/local-registry.sh`); `make up`, soft-restart and every `down-n-*` composite also run `check-compose` (a strict `config -q`), the composites both BEFORE their `down` (the build targets parse the project through `generate-buildx` instead). It starts a stopped registry, creates a missing one from the existing cert, and fails instead of rotating the cert, so a registry it cannot heal stops `make up` / `global-stack-up.sh` with the stack untouched. `COMPOSE_BAKE=true` uses BuildX bake; `make generate-buildx` produces the intermediate `docker-bake.local.json`.
+**Build chain**: images build `FROM` the local registry (`local-global-stack-registry.local:5000`). Run `make start-local-registry create-buildx-builder` before the first build, once the alias resolves in `/etc/hosts` (`start-local-registry` refuses before touching anything otherwise). After that, every target that builds or brings the stack up (`make up` included) runs `ensure-local-registry`, which fails instead of rotating the cert, so a registry it cannot heal stops `make up` with the stack untouched; `make up`, soft-restart and every `down-n-*` composite also run `check-compose` before any `down`. `make generate-buildx` produces `docker-bake.local.json`. The full chain → `.claude/rules/host-tooling.md`
 
 **Network**: Single bridge `public` (`172.20.0.0/16`). Root `docker-compose.yaml` defines only this network — each service has its own `docker/images/<name>/docker-compose.yaml`. Services are composed together via the `COMPOSE_FILE` env var (semicolon-separated list in `.env`/`.env.local`).
 
@@ -207,9 +203,7 @@ See `templates/tips/env-update.md` for the full fetcher-type and flag reference.
 
 ### bin/env-update.sh
 
-**v2.0.0 (all fetcher types)** — parses `.env` annotations, fetches latest versions across all 12 fetcher types (dockerhub, github, ghcr, npm, pecl, pypi, quay, rubygems, sdkman, androidsdk, url, codeberg), streams a `[AUTO|HOLD|SKIP|ERROR]` report, and can apply AUTO decisions back to `.env`.
-
-**Key flags** (workflow-critical): `--check` (fetch + report), `--apply` (apply AUTO; non-TTY needs `--yes`), `--apply-resolve` (also apply RESOLVED; requires `--apply`), `--dry-run` (no writes), `--filter=<regex>`, `--scan` (run env-scan after `--apply`), `--format=text|json`, `--force-auto`/`--force-hold` with `--confirm="Confirm override"` (override gates). 30+ flags total in full reference.
+Parses the `.env` `@todo env-update` annotations, fetches the latest versions across all 12 fetcher types, streams a `[AUTO|HOLD|SKIP|ERROR]` report, and can apply AUTO decisions back to `.env`. The version line, the fetcher list and the key flags → `.claude/rules/env-update.md`
 
 **Apply gate**: `--apply` is self-guarding — TTY prompts before writing; non-TTY requires `--yes`. Use `--check --dry-run` to preview without writing. Add `--yes` to `--apply` for scripted/CI use.
 
@@ -217,11 +211,7 @@ See `templates/tips/env-update.md` for the full fetcher-type and flag reference.
 
 ### bin/env-scan.sh
 
-**v1.0.0 (stable baseline)** — run `--version` to confirm. 8-phase pipeline: parse args → build source index → scan docker sources → detect conflicts → **backup pre-flight** → sync env files → propagate to Dockerfiles (+ Dockerfile backup) → retention prune + cleanup.
-
-Propagation is automatic: any `ARG VAR=value` line in a Dockerfile whose value diverges from the canonical `.env` value is rewritten in-place. Vars with `${` in their `.env` value are skipped (expansion-dependent). Vars matching `_GS_ES_PATTERN_CONFLICT_IGNORE` are protected.
-
-**Key flags** (workflow-critical): `--dry-run` (report only), `--sync-values=false` (preserve dest values), `--profile=true` (show timing), `--no-fail` (always exit 0), `--backup-keep=<N>` (default 10), `--backup-purge=true`. See full reference for all flags.
+Syncs `.env` → `.env.local` (backup first) and rewrites in place every Dockerfile `ARG` line whose value diverges from `.env`. The 8-phase pipeline, the propagation exceptions and the key flags → `.claude/rules/env-files.md`
 
 **TTY behavior**: env-scan prompts on TTY and proceeds silently on non-TTY (no `--yes` required) — opposite of `env-update --apply`, which requires `--yes` in non-TTY.
 
@@ -229,7 +219,7 @@ Propagation is automatic: any `ARG VAR=value` line in a Dockerfile whose value d
 
 ### templates/shell/global-unu-opt.sh
 
-Installs the `.env` pin of the tools under `/opt/$USER` — the JetBrains IDEs, Android Studio, VS Code, Devin, Sublime Text, MeGit, balenaEtcher, task, bat, sonar-scanner-cli — plus the host's Android CLI binary (`android_cli`, `~/.android/bin/android-cli`, via the containers' sync script) — and owns the desktop launchers of the GUI ones (`docs/plans/opt-developer-updater.plan.md`). `--check` (default) writes nothing; `--apply` installs. `global-unu.sh` runs it last with `--apply`, so **both scripts must be deployed together**, and since `make hard-restart` runs the deployed `global-unu.sh`, a hard restart also installs every /opt tool whose pin moved (GBs for an IDE). The firewall denies Claude's writes under `/opt`: a real `--apply` there is the developer's to run. Checksums, the Electron `chrome-sandbox` setuid repair and its trust record → `.claude/rules/global-unu-opt.md`.
+Installs the `.env` pin of the tools under `/opt/$USER` and the host's Android CLI binary, and owns the desktop launchers of the GUI ones. `--check` (default) writes nothing; `--apply` installs. `global-unu.sh` runs it last with `--apply`, so **both scripts must be deployed together**, and since `make hard-restart` runs the deployed `global-unu.sh`, a hard restart also installs every /opt tool whose pin moved (GBs for an IDE). The firewall denies Claude's writes under `/opt`: a real `--apply` there is the developer's to run. The tool list, checksums and the Electron `chrome-sandbox` repair → `.claude/rules/global-unu-opt.md`
 
 ## Shell Coding Conventions
 
@@ -329,37 +319,16 @@ make start-local-registry create-buildx-builder  # NEW cert + daemon restart + b
 - **Android CLI pin tests**: `bash bin/tests/android-cli-sync.test.sh` — no network, stub `curl`; the sync script's install/drift/failure/prune guarantees and its container wiring (§47-safe, every boot, compose, `.env`) → `.claude/rules/android.md`
 - **phpbrew ExtractTask overlay tests**: `bash bin/tests/phpbrew-extract.test.sh` — needs `php` and `tar`; the per-task temp dir overlay → `.claude/rules/startup-tests.md`
 - **Compose env plumbing tests**: `bash bin/tests/compose-env-plumbing.test.sh` — runtime vars reach the containers, resolved through make; needs docker, `jq`, `.env.local` → `.claude/rules/docker-images.md`
-- **Rules `paths:` tests**: `bash bin/tests/claude-rules-paths.test.sh` — every glob matches a file, frontmatter is well-formed, the index below agrees both ways → `.claude/rules/claude-config.md`
+- **Rules `paths:` tests**: `bash bin/tests/claude-rules-paths.test.sh` — every glob matches a file, frontmatter is well-formed, the index below agrees both ways, `CLAUDE.md` stays under its size ceiling → `.claude/rules/claude-config.md`
 
 ## Claude Code Tooling
 
-**Slash commands** (type `/command` in any session):
-- `/lint` — shellcheck all scripts + hadolint all Dockerfiles
-- `/fmt` — format shell scripts (`shfmt`) and YAML files (`yamlfmt`); supports `--check`, `--sh`, `--yaml`
-- `/check-versions` — v2 `--check` across all fetcher types (dockerhub, github, ghcr, npm, pecl, pypi, quay, rubygems, sdkman, androidsdk, url, codeberg); no v1 fallback
-- `/validate` — compose config + env consistency + COMPOSE_FILE + tier deps
-- `/stack-health` — health markers, container status, version markers
-- `/env-diff` — show divergences between `.env` and `.env.local`
-- `/service-info <name>` — deep-dive on one service (compose, Dockerfile, startup, health, ports, versions)
-- `/debug-service <name>` — read-only 6-step runbook on a failing service, ending in a root-cause hypothesis
-- `/new-service <name>` — scaffold a new service (Dockerfile, compose, startup script, printed `.env` + Makefile lines)
-- `/bump-versions` — guided `env-update` check → approval gate → apply → `env-scan` propagation → rebuild reminder
+**Slash commands**: ten domain skills — `/lint`, `/fmt`, `/check-versions`, `/validate`, `/stack-health`, `/env-diff`, `/service-info <name>`, `/debug-service <name>`, `/new-service <name>`, `/bump-versions` — each described in the session's skill listing. Their summaries and arguments, the `PostToolUse` hook list and the permission-rules paragraph → `.claude/rules/claude-config.md`
 
 **Workflow + review skills — the GLOBAL install's, plus two repo-specific ones** (global-is-reference ruling, 2026-08-18: the 13 repo-local copies of global skills were deleted; the repo now carries only what has no global equivalent):
 - `/stack-ask-human` — this repo's additions to the global question protocol (destructive-op gates, `.env` writes, `RELOAD` flags). See § "Questions"
 - `/stack-lenses` — **load this BEFORE running any global review skill here.** It carries the /stack review dimensions (token invariant, MODE tiers, env cascade, port rules), sleuth lens K (infrastructure divergence) and the repo conventions the deleted copies used to enforce
 - `/sweep`, `/sleuth`, `/inspect`, `/gaps`, `/forge`, `/cross-check`, `/converge`, `/pre-commit`, `/aggregate-findings`, `/handoff`, `/retrospective`, `/expanding-context` — all from `~/.claude/skills/` (the developer's global install — `ls ~/.claude/skills/` is the tally; a count written here drifts). `/converge` still runs § "Certification" with the three repo reviewer agents
-- `/new-service <name> [--parent <image>] [--runtime <name>] [--port <n>]` — scaffold a new service (Dockerfile, compose, startup script, printed `.env` + Makefile lines); args-first with interactive fallback
-
-**Automatic hooks** (PostToolUse on Edit/Write):
-- `shellcheck` — lints `.sh` files on every write
-- `hadolint` — lints `Dockerfile*` files on every write
-- `yamllint` — validates `.yaml`/`.yml` files on every write
-- `shfmt` — checks shell formatting on `.sh` writes (reports diff, doesn't auto-fix)
-
-**Automatic hooks** (PreCompact): none in the repo — the GLOBAL `~/.claude/hooks/precompact-handoff.sh` writes the handoff into the developer's memory pipeline (global-is-reference ruling, 2026-08-18).
-
-**Permission rules**: `.claude/settings.json` is **an allow-list plus a three-entry `ask` tier** — `defaultMode: auto`, **no `deny` tier at all**, and `ask` entries for the three `bin/env-update.sh --apply*` spellings only [Verified 2026-09-04: `jq '.permissions | {ask, deny}'` → three `ask` entries, `deny` null] — per § "No permission denies", which the `ask` tier does not breach: it prompts, it never dead-ends (added `95ccbb7`; ruling 2026-09-04). (Until 2026-09-04 this paragraph said there was no `ask` tier — stale from `95ccbb7` on; row 28 of `docs/plans/MASTER.plan.md`.) Additional read-only allows live in the global `~/.claude/settings.json` layer.
 
 ## Gotchas & Pitfalls
 

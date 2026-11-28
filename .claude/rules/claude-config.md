@@ -93,3 +93,53 @@ assert the `Read` happened before trusting "none loaded".
 
 - **`jq '… | unique'` on a settings array SORTS it — read the SET, never the diff.** A hand-off script that adds entries with `.permissions.deny = ((.permissions.deny // []) + $add | unique)` rewrites every pre-existing entry in alphabetical order as a side effect. Applying five denies to a 123-entry list produced a ~250-line diff that looked like a rewrite and was almost entirely reordering [observed 2026-08-19, Phase G]. Two consequences: a reviewer reading that diff cannot tell an addition from a reshuffle, and `unique` also silently **collapses duplicates**, which is a content change nobody asked for. Verify with a set difference, not `diff`: `jq -n --slurpfile b old.json --slurpfile s new.json '{added: ($s[0].permissions.deny - $b[0].permissions.deny), lost: ($b[0].permissions.deny - $s[0].permissions.deny)}'` — `lost` must be `[]`. Use `+ $add | unique` only when the sort is wanted; otherwise append and de-duplicate without reordering.
 - **`projects/CLAUDE.md` needs `git add -f` — the `.gitignore` negation for it is inert.** `.gitignore`'s bare `/projects` line excludes the whole directory, and git cannot re-include a file whose *parent directory* is excluded, so its `!/projects/.claude/`, `!/projects/CLAUDE.md` and `!/projects/.gitkeep` negations have no effect. The files are still *tracked* (they were added before the exclusion), so they show up in `git status` and `git grep` and can be committed normally — but a plain `git add projects/CLAUDE.md` is refused with *"The following paths are ignored… projects"*. Use `git add -f`. This is safe **only because the path is already tracked** — confirm with `git ls-files <path>` before reaching for `-f`, since on an untracked path `-f` would pull genuinely-ignored machine-local content into the repo. Note `git check-ignore -v projects/CLAUDE.md` exits 1 ("not ignored") for exactly the same reason it is tracked, so it does **not** predict whether `git add` will succeed — the two disagree, and `git add` is the one that decides [observed 2026-08-19].
+
+## From CLAUDE.md § Claude Code Tooling (moved 2026-11-28)
+
+(Moved whole from `CLAUDE.md` on 2026-11-28, `docs/plans/claude-md-size.plan.md` tranche 2: the text is
+unchanged, and `CLAUDE.md` keeps the command names, `/stack-ask-human`, `/stack-lenses` and the global skill list. A "§" reference in it names a `CLAUDE.md` section.)
+
+**Slash commands** (type `/command` in any session):
+- `/lint` — shellcheck all scripts + hadolint all Dockerfiles
+- `/fmt` — format shell scripts (`shfmt`) and YAML files (`yamlfmt`); supports `--check`, `--sh`, `--yaml`
+- `/check-versions` — v2 `--check` across all fetcher types (dockerhub, github, ghcr, npm, pecl, pypi, quay, rubygems, sdkman, androidsdk, url, codeberg); no v1 fallback
+- `/validate` — compose config + env consistency + COMPOSE_FILE + tier deps
+- `/stack-health` — health markers, container status, version markers
+- `/env-diff` — show divergences between `.env` and `.env.local`
+- `/service-info <name>` — deep-dive on one service (compose, Dockerfile, startup, health, ports, versions)
+- `/debug-service <name>` — read-only 6-step runbook on a failing service, ending in a root-cause hypothesis
+- `/new-service <name>` — scaffold a new service (Dockerfile, compose, startup script, printed `.env` + Makefile lines)
+- `/bump-versions` — guided `env-update` check → approval gate → apply → `env-scan` propagation → rebuild reminder
+- `/new-service <name> [--parent <image>] [--runtime <name>] [--port <n>]` — scaffold a new service (Dockerfile, compose, startup script, printed `.env` + Makefile lines); args-first with interactive fallback
+
+**Automatic hooks** (PostToolUse on Edit/Write):
+- `shellcheck` — lints `.sh` files on every write
+- `hadolint` — lints `Dockerfile*` files on every write
+- `yamllint` — validates `.yaml`/`.yml` files on every write
+- `shfmt` — checks shell formatting on `.sh` writes (reports diff, doesn't auto-fix)
+
+**Automatic hooks** (PreCompact): none in the repo — the GLOBAL `~/.claude/hooks/precompact-handoff.sh` writes the handoff into the developer's memory pipeline (global-is-reference ruling, 2026-08-18).
+
+**Permission rules**: `.claude/settings.json` is **an allow-list plus a three-entry `ask` tier** — `defaultMode: auto`, **no `deny` tier at all**, and `ask` entries for the three `bin/env-update.sh --apply*` spellings only [Verified 2026-09-04: `jq '.permissions | {ask, deny}'` → three `ask` entries, `deny` null] — per § "No permission denies", which the `ask` tier does not breach: it prompts, it never dead-ends (added `95ccbb7`; ruling 2026-09-04). (Until 2026-09-04 this paragraph said there was no `ask` tier — stale from `95ccbb7` on; row 28 of `docs/plans/MASTER.plan.md`.) Additional read-only allows live in the global `~/.claude/settings.json` layer.
+
+## From CLAUDE.md § "The container-era bootstrap is GONE" (moved 2026-11-28)
+
+(Moved whole from `CLAUDE.md` on 2026-11-28, `docs/plans/claude-md-size.plan.md` tranche 2: the text is
+unchanged, and `CLAUDE.md` keeps the heading and the three operative rules. A "§" reference in it names a `CLAUDE.md` section.)
+
+`scripts/claude-bootstrap/` — a `SessionStart` hook for remote containers that started with an empty `~/.claude` — is deleted: its `install.sh` did an unconditional `cp -f` of a stale framework copy over `~/.claude/CLAUDE.md`, from every sibling repo that shipped it. `~/.claude/` is now the developer's own persistent install and **this repo never writes it**, and nothing that exists there is duplicated here (global-is-reference ruling, 2026-08-18): the hooks source the GLOBAL `log-helpers.sh` (no-op stub when absent), session handoffs are the GLOBAL PreCompact hook's job (`~/.claude/hooks/precompact-handoff.sh`, into the developer's memory pipeline that SessionStart reads back), and `BLAST-RADIUS.md` lives at `docs/BLAST-RADIUS.md` because the global copy lacks the /stack-specific radii. Everything under `var/` is gitignored scratch.
+
+- **`.claude/settings.json` cannot be written by Claude** (classifier-blocked — it is Claude's own permission surface). Route: hand the developer a single `! bash /tmp/<script>.sh` that does the `jq` transform, validates it, backs up the original and commits the result.
+- **The `PostToolUse` lint hooks are live here** — `shellcheck`, `hadolint`, `yamllint`, `shfmt` and `yamlfmt` are installed on this machine (verified 2026-08-18); do not cite the old "they silently no-op in the container" caveat as a reason to skip linting.
+- **Permissions** (§ "No permission denies"): while the project permission swap is armed on this machine, even the three `env-update --apply` asks are removed from the live file (originals saved in `~/.claude/projects/-stack/state/permission-profile-project-added.json`, restored by `bash ~/.claude/bin/permission-swap-project.sh off`). Nothing therefore *mechanically* blocks a destructive stack command; `docs/BLAST-RADIUS.md` § the `/stack` table carries that weight by discipline.
+
+## The `CLAUDE.md` size ceiling — `bin/tests/claude-rules-paths.test.sh` § 4
+
+Added 2026-11-28 (`docs/plans/claude-md-size.plan.md` tranche 2). Three weeks after the split the banner
+came back: `CLAUDE.md` had grown 64,245 → 66,743 chars in nine commits and the six always-loaded files
+totalled 150,086. § 4 fails the suite when `CLAUDE.md` exceeds 62,000 characters (seam
+`GS_RULES_CLAUDE_MD_MAX`; counted with `LC_ALL=C.UTF-8 wc -m`, and a multibyte fixture reds a run that
+counts bytes). **When it reds, move text into the rules file whose `paths:` cover it and leave an index
+line** — raising the ceiling spends the budget of the five global files (83,343 chars on 2026-11-28, so
+66,657 is the hard maximum for this file). The suite guards this repo's share only: the global files can
+cross 150,000 on their own with the suite green.
