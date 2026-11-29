@@ -51,7 +51,7 @@ SERVICES_ALL := $(SERVICES_SHELL) $(SERVICES_SH)
 .PHONY: help mkdir-p touch create-paths generate-buildx docker-cli create-buildx-builder check-image-versions check-installed check-compose \
 	start-local-registry ensure-local-registry build up up-build up-build-force-recreate down \
 	down-n-rebuild down-n-rebuild-force-recreate rebuild rebuild-force-recreate \
-	down-n-up exec restart health wait-healthy save commit restore log-follow hard-restart soft-restart \
+	down-n-up exec restart health wait-healthy save commit restore log-follow hard-restart destroy soft-restart \
 	$(foreach s,$(SERVICES_SHELL),login-$(s)) \
 	$(foreach s,$(SERVICES_SH),login-$(s)) \
 	$(foreach s,$(SERVICES_ALL),log-$(s) log-follow-$(s) restart-$(s))
@@ -355,7 +355,7 @@ hard-restart: destroy
 	$(MAKE) build --silent --ignore-errors --keep-going --warn-undefined-variables
 	$(MAKE) up --silent --ignore-errors --keep-going --warn-undefined-variables
 # soft-restart stops only the containers that mount the tools path — all its
-# `sudo rm -rf tools` needs. Until 2026-11-07 it borrowed hard-restart's host-wide
+# `sudo rm -rf ./tools` needs. Until 2026-11-07 it borrowed hard-restart's host-wide
 # `docker ps -q | xargs -r docker stop` (664b215, which exists for hard-restart's
 # prune), stopped the local registry with it and never started it again: the stack
 # came up on the local images and the next build failed with `connection refused`.
@@ -374,16 +374,24 @@ soft-restart:
 	sudo rm -rf ./tools
 	cp -R ./var/tools/ ./tools
 	$(MAKE) up --silent --ignore-errors --keep-going --warn-undefined-variables
+# destroy is the teardown half of hard-restart, and DESTRUCTIVE on its own: it removes
+# the stack's images and volumes, stops every container on the host, prunes docker
+# machine-wide, wipes tools/ and the registry data and certs, and leaves the stack
+# DOWN (hard-restart then makes a new cert, rebuilds and starts it).
+# The env backups are purged BEFORE env-scan, so the copy env-scan makes before it
+# writes .env.local survives as the rollback (ruling 2026-11-29). Keep comments out
+# of the recipe body: bin/tests/local-registry.test.sh reads it up to the first
+# line that does not start with a tab.
 destroy:
-	@test -d var/tools || { echo "FATAL: var/tools/ is missing — cannot proceed with hard-restart. var/tools is a manual snapshot of a healthy tools/ tree: take one with 'cp -R tools var/tools' while the stack is up. (make save/restore act on var/images, not var/tools.)"; exit 1; }
+	@test -d var/tools || { echo "FATAL: var/tools/ is missing — cannot proceed with destroy / hard-restart. var/tools is a manual snapshot of a healthy tools/ tree: take one with 'cp -R tools var/tools' while the stack is up. (make save/restore act on var/images, not var/tools.)"; exit 1; }
 	$(MAKE) GLOBAL_STACK_DOCKER_CLI_EXEC="down" GLOBAL_STACK_DOCKER_CLI_EXEC_FLAGS="--rmi all --volumes --remove-orphans" GLOBAL_STACK_DOCKER_CLI="docker compose" GLOBAL_STACK_DOCKER_CLI_FLAGS="--env-file ${GLOBAL_STACK_DOCKER_CLI_DOT_ENV}" docker-cli --silent --ignore-errors --keep-going --warn-undefined-variables
 	docker ps -q | xargs -r docker stop
 	docker system prune -a -f --volumes
 	yes y | docker-reclaim-disk-space-script.sh || echo 'script does not exist'
+	rm -rf ./.env.bak.* ./.env.local.bak.*
 	bin/env-scan.sh --yes
 	yes y | global-unu.sh || echo 'script does not exit'
 	sudo rm -rf ./tools ./docker/registry/data ./docker/registry/certs
-	rm -rf ./.env.bak.* ./.env.local.bak.*
 	cp -R ./var/tools/ ./tools
 	$(MAKE) create-paths --silent --ignore-errors --keep-going --warn-undefined-variables
 

@@ -204,7 +204,7 @@ EOF
   {
     printf '#!/usr/bin/env bash\nSBX=%q\n' "${SBX}"
     cat <<'EOF'
-if [[ -e "${SBX}/allow-sudo-rm-tools" && "$*" == "rm -rf tools" && "$(pwd -P)" == "$(cd "${SBX}" && pwd -P)" ]]; then
+if [[ -e "${SBX}/allow-sudo-rm-tools" && "$*" == "rm -rf ./tools" &&"$(pwd -P)" == "$(cd "${SBX}" && pwd -P)" ]]; then
   printf '%s\n' "$*" >>"${SBX}/sudo.log"
   exec "$@"
 fi
@@ -459,10 +459,10 @@ check "3.6  soft-restart stops only containers mounting the tools path" \
 check "3.7  soft-restart has no unfiltered 'docker ps -q |' (it stopped the registry)" \
   eval '! grep -qF -e "docker ps -q |" <<<"${_soft}"'
 _stop_ln="$(grep -n -F -e "--filter volume=" <<<"${_soft}" | head -n1 | cut -d: -f1)"
-_rm_ln="$(grep -n -F -e "sudo rm -rf tools" <<<"${_soft}" | head -n1 | cut -d: -f1)"
+_rm_ln="$(grep -n -F -e "sudo rm -rf ./tools" <<<"${_soft}" | head -n1 | cut -d: -f1)"
 # Both line numbers must EXIST: an empty one reads as 0 in [[ -lt ]] and the
 # order check would pass with no filtered stop at all.
-check "3.8  soft-restart stops tools/ holders BEFORE 'sudo rm -rf tools'" \
+check "3.8  soft-restart stops tools/ holders BEFORE 'sudo rm -rf ./tools'" \
   eval '[[ -n "${_stop_ln}" && -n "${_rm_ln}" && "${_stop_ln}" -lt "${_rm_ln}" ]]'
 _ens_ln="$(grep -n -F -e "ensure-local-registry" <<<"${_soft}" | head -n1 | cut -d: -f1)"
 _up_ln="$(grep -n -E -e '\$\(MAKE\) up( |$)' <<<"${_soft}" | head -n1 | cut -d: -f1)"
@@ -476,8 +476,22 @@ check "3.9  ... and without --ignore-errors (a failure must stop it)" \
 _guard_ln="$(grep -n -F -e 'test -n "${GLOBAL_STACK_DOCKER_TOOLS_PATH}"' <<<"${_soft}" | head -n1 | cut -d: -f1)"
 check "3.9b soft-restart refuses an empty GLOBAL_STACK_DOCKER_TOOLS_PATH before the scoped stop" \
   eval '[[ -n "${_guard_ln}" && -n "${_stop_ln}" && "${_guard_ln}" -lt "${_stop_ln}" ]]'
-check "3.10 hard-restart keeps its host-wide stop (its prune needs it — 664b215)" \
-  eval 'recipe_of hard-restart | grep -qF -e "docker ps -q | xargs -r docker stop"'
+# Since 5e2dab3 the teardown half of hard-restart is its prerequisite `destroy`.
+# recipe_of reads recipe lines only, so the prerequisite needs its own check: a
+# hard-restart that dropped it would keep 3.10 green and stop nothing.
+_destroy="$(recipe_of destroy)"
+check "3.10 hard-restart keeps its host-wide stop, in its prerequisite 'destroy' (its prune needs it — 664b215)" \
+  eval 'grep -qF -e "docker ps -q | xargs -r docker stop" <<<"${_destroy}"'
+check "3.10 ... and hard-restart has 'destroy' as a prerequisite" has_prereq hard-restart destroy
+# The env backups are the rollback of a bad env update, and .env.local is gitignored.
+# destroy purges the old ones FIRST, so the copy env-scan makes before it writes
+# survives (developer ruling 2026-11-29). Both line numbers must EXIST, as in 3.8.
+_purge_ln="$(grep -n -F -e "rm -rf ./.env.bak.* ./.env.local.bak.*" <<<"${_destroy}" | head -n1 | cut -d: -f1)"
+_scan_ln="$(grep -n -F -e "bin/env-scan.sh --yes" <<<"${_destroy}" | head -n1 | cut -d: -f1)"
+check "3.10b destroy purges the env backups BEFORE bin/env-scan.sh (its fresh backup must survive)" \
+  eval '[[ -n "${_purge_ln}" && -n "${_scan_ln}" && "${_purge_ln}" -lt "${_scan_ln}" ]]'
+check "3.10c destroy is declared .PHONY" \
+  eval 'sed -n "/^\.PHONY:/,/^\$/p" "${MAKEFILE}" | grep -qw -e "destroy"'
 check "3.11 build's cert-expiry hint names 'make start-local-registry create-buildx-builder'" \
   eval 'recipe_of build | grep -F -e "expires within" | grep -qF -e "make start-local-registry create-buildx-builder"'
 
@@ -594,7 +608,7 @@ run_e2e down-n-up
 check "5.8  'down-n-up' with the registry stopped: succeeds and starts it BEFORE up" \
   eval 'rc_zero && [[ -n "$(first_line_of "^start test-reg$")" && "$(first_line_of "^start test-reg$")" -lt "$(first_line_of " up --remove-orphans --detach$")" ]]'
 
-# soft-restart, executed: sudo is allowed for exactly `rm -rf tools` in the sandbox.
+# soft-restart, executed: sudo is allowed for exactly `rm -rf ./tools` in the sandbox.
 soft_sandbox() {
   e2e_sandbox "$@"
   touch "${SBX}/allow-sudo-rm-tools"
@@ -618,7 +632,7 @@ check "5.9  ... starts the registry BEFORE up" \
 soft_sandbox dead
 run_e2e soft-restart
 check "5.11 soft-restart, registry dead: exits non-zero" rc_nonzero
-check "5.11 ... before 'down', the stop or 'rm -rf tools'" \
+check "5.11 ... before 'down', the stop or 'rm -rf ./tools'" \
   eval '! docker_called "compose .* down" && ! docker_called "^ps -q --filter volume=" && [[ ! -s "${SBX}/sudo.log" && -f "${SBX}/tools/live-only" ]]'
 
 for _t in down-n-up down-n-rebuild-force-recreate; do
@@ -695,7 +709,7 @@ check "5.22 check-compose with no .env.local: names the missing file, not a pars
 soft_sandbox running
 touch "${SBX}/compose-fails"
 run_e2e soft-restart
-check "5.19 soft-restart with an unparseable compose project: exits non-zero before 'down', the stop or 'rm -rf tools'" \
+check "5.19 soft-restart with an unparseable compose project: exits non-zero before 'down', the stop or 'rm -rf ./tools'" \
   eval 'rc_nonzero && out_has "does not parse" && ! docker_called "compose .* down" && ! docker_called "^ps -q --filter volume=" && [[ ! -s "${SBX}/sudo.log" && -f "${SBX}/tools/live-only" ]]'
 
 soft_sandbox running

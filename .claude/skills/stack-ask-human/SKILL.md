@@ -41,7 +41,8 @@ only what is specific to this repo.
 ## When a question is mandatory here
 
 - Any **destructive or unrecoverable stack operation**, because the allow-list-only settings mean
-  nothing blocks it mechanically: `make hard-restart`, `make soft-restart` (which `sudo rm -rf`s
+  nothing blocks it mechanically: `make hard-restart`, `make destroy` (its teardown half, runnable
+  alone: it leaves the stack down and the registry cert gone), `make soft-restart` (which `sudo rm -rf`s
   `tools/`), `make start-local-registry` and `make create-buildx-builder` (both restart the host
   Docker daemon, killing every container on the machine; the first also mints a new cert), `docker
   volume rm` (the DB reset), `docker system prune`, `git push --force`.
