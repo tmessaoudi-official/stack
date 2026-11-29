@@ -60,6 +60,28 @@ Verify: `NO_COLOR=1 TERM=dumb bash bin/tests/env-update.test.sh --section=94,111
 
 Rollback: one commit; `git revert` of it restores every file.
 
+## Result (2026-11-29)
+
+All seven steps are done. The work landed in the commit with subject
+`test: suites ignore the caller's colour env and end on the tally line` (nine files, not pushed);
+this section and rows 6 and 7 followed in a second, plan-only commit.
+
+- Full run: `NO_COLOR=1 TERM=dumb bash bin/tests/env-update.test.sh` → `ALL PASSED ✓ 937 / 937`,
+  exit 0 (log `var/claude/test-hygiene/env-update-full-no-color-term-dumb.log`, gitignored). The
+  baseline of 2026-11-28 had the same 937 with 6 false reds, so no section was skipped. The test
+  commit landed BEFORE this run finished (the session was being cut short); the run confirmed it.
+- Tests run: sections 94 and 111 → 21 / 21 under `NO_COLOR=1`, `TERM=dumb`, both, and a clean
+  caller (7 and 6 red before the fix); both tally suites end on `ALL PASSED ✓ N / N` (8 / 8, 38 / 38)
+  and show `FAILED ✗ F / N` with exit 1 on a forced failure; 20 offline suites pass under
+  `NO_COLOR=1 TERM=dumb`, so no other suite has the defect.
+- Docs: `.claude/rules/env-update.md` carries the lesson. Config: `CLAUDE.md` untouched (61,812).
+- Parser sweep: nothing outside `bin/tests/` reads either suite's old last line (`git grep`,
+  and `~/.claude/bin`).
+- Collector: `opt-developer-updater`, `php86-rc` and `cold-start-health-hardening` went from
+  `needs-user` to `done`; `claude-md-size` stays `needs-user` (W2 is the developer's).
+- Not done: no kept test pins the tally format; the five `ASSUMED (review)` picks above wait for
+  the developer.
+
 ## Status
 <!-- progress-block v1 -->
 | # | Step | Size | State | Evidence | Files |
@@ -69,8 +91,8 @@ Rollback: one commit; `git revert` of it restores every file.
 | 3 | Tally line in base-set-permissions and env-update-coverage | S | done | - | bin/tests/base-set-permissions.test.sh, bin/tests/env-update-coverage.test.sh |
 | 4 | Four stale plan entries reworded | S | done | - | docs/plans/** |
 | 5 | Lesson in the env-update rules file | S | done | - | .claude/rules/env-update.md |
-| 6 | Full env-update suite run under NO_COLOR=1 TERM=dumb | S | doing | - | bin/tests/env-update.test.sh |
-| 7 | Commit, no push | S | todo | - | |
+| 6 | Full env-update suite run under NO_COLOR=1 TERM=dumb | S | done | - | bin/tests/env-update.test.sh |
+| 7 | Commit, no push | S | done | - | |
 <!-- /progress-block -->
 ### Blocked
 ### Needs input
