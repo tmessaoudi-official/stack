@@ -313,6 +313,7 @@ make start-local-registry create-buildx-builder  # NEW cert + daemon restart + b
 - **00base installer tests**: `bash bin/tests/base-install-tools.test.sh` — the shipped installer blocks against a stub `curl` that 404s like the real one → `.claude/rules/startup-tests.md`
 - **set-permissions tests**: `bash bin/tests/base-set-permissions.test.sh` — only TOOLS_PATH is made a+rwx; shebang files must be 100755 in git → `.claude/rules/startup-tests.md`
 - **Postgres healthcheck tests**: `bash bin/tests/postgres-healthcheck.test.sh` — needs docker and the built `01postgres19` image; throwaway container, never the stack volume → `.claude/rules/docker-images.md`
+- **MySQL / MariaDB healthcheck tests**: `bash bin/tests/mysql-healthcheck.test.sh` — needs docker and the built `01mysql26` image; throwaway container → `.claude/rules/docker-images.md`
 - **mongo9 rseq tests**: `bash bin/tests/mongo9-rseq.test.sh` (`GS_MONGO9_PROBE=1` adds a live `mongod` probe) — the `GLIBC_TUNABLES` reset → `.claude/rules/docker-images.md`
 - **SonarQube start tests**: `bash bin/tests/sonarqube-start.test.sh` — token invariant in compose, exit and signal handling of the start script, no docker → `.claude/rules/startup-tests.md`
 - **/opt tool installer tests**: `bash bin/tests/global-unu-opt.test.sh` — no network; stub `curl`/`sudo`, the `GS_UNU_OPT_*` seams → `.claude/rules/global-unu-opt.md`

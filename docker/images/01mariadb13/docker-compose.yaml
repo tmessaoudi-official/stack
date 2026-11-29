@@ -32,12 +32,15 @@ services:
       - GLOBAL_STACK_DOCKER_TOOLS_PATH_ERRORS=${GLOBAL_STACK_DOCKER_TOOLS_PATH_ERRORS}
       - GLOBAL_STACK_DOCKER_ROOT_DIST_PATH=${GLOBAL_STACK_DOCKER_ROOT_DIST_PATH}
       - GLOBAL_STACK_WAIT_FOR_TIMEOUT=${GLOBAL_STACK_WAIT_FOR_TIMEOUT}
+    # `--connect` needs a network connection, so this check fails for the
+    # whole first init (socket-only temp server): keep the patient window.
+    # Pinned by bin/tests/mysql-healthcheck.test.sh 1d and 1e.
     healthcheck:
       test: ["CMD-SHELL", "${GLOBAL_STACK_DOCKER_ROOT_DIST_PATH}/bin/base-bin/global-stack-base-healthcheck-elapsed.sh 01mariadb13 healthcheck.sh --connect --innodb_initialized"]
       interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 30s
+      retries: 99999
+      start_period: 24h
     labels:
       stack.service: "01mariadb13"
       stack.tier: "database"
