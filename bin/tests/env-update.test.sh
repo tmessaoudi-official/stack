@@ -21,6 +21,18 @@ TMP_DIR="$(mktemp -d)"
 export TMP_DIR
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
+# ─── the caller's colour environment must not decide a test ────────────────
+# env-update's colour gate (reporting/color.sh) and tally gate (reporting/tally.sh)
+# return early on NO_COLOR or TERM=dumb, BEFORE the _GS_EU2_COLOR_FORCE /
+# _GS_EU2_TALLY_FORCE seams the tests use. A shell that exports NO_COLOR therefore
+# got 6 false reds in section 111, and one with TERM=dumb got those plus t94e
+# (reproduced 2026-11-29). Neutralise both once, here. The tests that pin the gate
+# itself set the variable they need (t94d, t111e, t111f): keep it that way.
+unset NO_COLOR
+if [[ "${TERM:-}" == "dumb" ]]; then
+    export TERM=xterm
+fi
+
 # ─── colors (auto-disabled when not a tty) ─────────────────────────────────
 if [[ -t 1 ]]; then
     C_GREEN='\033[0;32m' C_RED='\033[0;31m' C_YELLOW='\033[0;33m'

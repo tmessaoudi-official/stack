@@ -46,5 +46,11 @@ for t in "${types[@]}"; do
 done
 
 echo ""
-printf 'Results: %d passed, %d failed\n' "$PASS" "$FAIL"
-(( FAIL == 0 )) && echo "ALL PASSED" || exit 1
+# Same summary as the sibling suites: the last line is the authoritative tally.
+# (Each failure was already printed where it happened, by bad().)
+TOTAL=$((PASS + FAIL))
+if ((FAIL > 0)); then
+  printf '  FAILED       ✗ %d / %d\n' "$FAIL" "$TOTAL"
+  exit 1
+fi
+printf '  ALL PASSED   ✓ %d / %d\n' "$PASS" "$TOTAL"

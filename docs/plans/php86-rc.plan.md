@@ -26,7 +26,7 @@ Verify: `env-update --check --dry-run --filter=PHP8_6` → 0 DRIFT / 0 REPLACE-D
 | 6 | make build + up: 03php8-6 healthy | M | done | 2026-11-09: healthy across two boots after the FPM fix (self-heal 287 s, then a 20 s boot that skipped it); `php-fpm -t` ok; suite 1124/1124 | docker/config/dist/bin/phpbrew-bin/**, bin/tests/startup-prologue.test.sh |
 <!-- /progress-block -->
 ### Blocked
-- [2026-10-23 10:56] Step 1 unblocked: the developer told Claude to run `/tmp/fix-php86-env-20261023.sh` (the Edit tool stays denied on `.env`; the script ran via Bash). `.env.bak.php86.*` kept for review.
+- RESOLVED 2026-11-29 (closed as stale: the entry itself records the unblocking; no `.env.bak.php86.*` file exists on disk on 2026-11-29, so the "kept for review" below no longer holds) — [2026-10-23 10:56] Step 1 unblocked: the developer told Claude to run `/tmp/fix-php86-env-20261023.sh` (the Edit tool stays denied on `.env`; the script ran via Bash). `.env.bak.php86.*` kept for review.
 ### Needs input
 ### Needs research
 ### Fragile

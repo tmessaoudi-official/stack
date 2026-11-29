@@ -23,18 +23,20 @@ see that the startup banner no longer shows the "instruction files add up to …
 git -C /stack status --porcelain
 # (no output: the tree is clean)
 sha256sum /stack/CLAUDE.md
-# 9e25ccb4bdefbeb6653ad23ec6c83d9fe88d424d35550847d05a2c3784036db3  /stack/CLAUDE.md
-#          (the TRIMMED file; a content anchor on purpose — commit ids here get rewritten by signing)
-wc -m < /stack/CLAUDE.md
-# 61625
+# 7b6ff4423ff2c4ff27432536ab712e6ac54b8683a2e162df73cf359ee8e6be13  /stack/CLAUDE.md
+#          (a content anchor on purpose — commit ids here get rewritten by signing. Refreshed 2026-11-29:
+#           the trimmed file plus ONE index line, added by `fix(mysql): TCP healthcheck and patient window; …`)
+LC_ALL=C.UTF-8 wc -m < /stack/CLAUDE.md
+# 61812
 env -u NO_COLOR bash /stack/bin/tests/claude-rules-paths.test.sh | tail -2
-#   ALL PASSED   ✓ 88 / 88
+#   ALL PASSED   ✓ 89 / 89
 git -C /stack rev-list --left-right --count HEAD...origin/master
-# 8	0          (ahead 8, behind 0 — unless the developer pushed or re-signed since)
+# <ahead>	0    (behind MUST be 0. Ahead was 10 when this block was refreshed on 2026-11-29 and grows by one
+#               with every later local commit; it drops to 0 once the developer pushes)
 ```
 
 **Traps that still apply**
-- **Never raise the 62,000 ceiling to get green.** It has 375 chars of slack by design. When § 4 reds, move
+- **Never raise the 62,000 ceiling to get green.** It had 375 chars of slack by design and has 188 since 2026-11-29. When § 4 reds, move
   text into the rules file whose `paths:` cover it; if no trigger-backed text is left, the choice is the developer's.
 - `var/claude/claude-md-size/claude-md-conservation.py` compares against `HEAD:CLAUDE.md`. Since the commit it
   compares the file with itself and passes vacuously: it was run BEFORE the commit (`PASS`, 339 HEAD lines).
@@ -333,7 +335,7 @@ project file, see RESUME HERE step 3). Rollback:
 - [ ] W2. Open a fresh interactive `/stack` session (before or after the commit — the banner reads the files on disk): no size warning in the banner.
 ### Needs research
 ### Fragile
-- Tranche 2 leaves the suite ceiling only 375 chars of slack (61,625 of 62,000): the next two or three index
+- Tranche 2 leaves the suite ceiling only 375 chars of slack (61,625 of 62,000; 188 left since 2026-11-29, at 61,812): the next two or three index
   lines red § 4. The trigger-backed candidates are now spent; what is left in `CLAUDE.md` is the class the
   2026-11-07 ruling keeps always-loaded (§ Testing 6.9k, § Certification 7.3k, the gate/git/destructive traps).
   The next red is therefore a ruling for the developer — raise the ceiling (the banner margin is 5,032) or

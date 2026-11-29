@@ -122,5 +122,12 @@ else
   ko "every shebang file under docker/config/dist/bin is 100755 in git — ${#bad[@]} are not, e.g. ${bad[0]}"
 fi
 
-printf '\n%b%d passed, %d failed%b\n' "${C_BOLD}" "${PASS}" "${FAIL}" "${C_RESET}"
-((FAIL == 0)) || { printf '  %s\n' "${FAILURES[@]}"; exit 1; }
+# Same summary as the sibling suites: the last line is the authoritative tally.
+TOTAL=$((PASS + FAIL))
+printf '\n'
+if ((FAIL > 0)); then
+  printf '    • %s\n' "${FAILURES[@]}"
+  printf '  %bFAILED       ✗ %d / %d%b\n' "${C_RED}${C_BOLD}" "${FAIL}" "${TOTAL}" "${C_RESET}"
+  exit 1
+fi
+printf '  %bALL PASSED   ✓ %d / %d%b\n' "${C_GREEN}${C_BOLD}" "${PASS}" "${TOTAL}" "${C_RESET}"
