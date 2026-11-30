@@ -10,7 +10,7 @@ $i = 0;
 
 /* Server: 01mysql26 [1] */
 $i++;
-$cfg['Servers'][$i]['verbose'] = 'Mysql 9';
+$cfg['Servers'][$i]['verbose'] = 'Mysql 26';
 $cfg['Servers'][$i]['host'] = '01mysql26';
 $cfg['Servers'][$i]['port'] = 3306;
 $cfg['Servers'][$i]['socket'] = '';
@@ -26,7 +26,7 @@ $cfg['Servers'][$i]['ssl_verify'] = false;
 
 /* Server: 01mariadb13 [2] */
 $i++;
-$cfg['Servers'][$i]['verbose'] = 'Mariadb 12';
+$cfg['Servers'][$i]['verbose'] = 'Mariadb 13';
 $cfg['Servers'][$i]['host'] = '01mariadb13';
 $cfg['Servers'][$i]['port'] = 3306;
 $cfg['Servers'][$i]['socket'] = '';
