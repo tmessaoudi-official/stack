@@ -729,6 +729,7 @@ section "14. tool rows: MeGit, balenaEtcher"
 # Shapes from the real 2026-09-28 archives: MeGit → MeGit/ whose version is the
 # plugins/com.eclipsesource.megit.plugin_<X.Y.Z>.<qualifier>.jar name, checked
 # against GitHub's asset digest (its only checksum); Etcher → balenaEtcher-linux-x64/
+# (Etcher-linux-x64/ from v2.1.12, 14p)
 # whose version is package.json inside resources/app.asar, checked against the
 # release's SHA256SUMS.Linux.x64.txt, and whose chrome-sandbox must end up root
 # setuid. Both binaries write $T/ran if executed: a staged binary never may be.
@@ -753,12 +754,20 @@ _megit_release() {
     "https://api.github.com/repos/eclipsesource/megit/releases/tags/v$v" "$d/srv/release.json" \
     "https://github.com/eclipsesource/megit/releases/download/v$v/${a}" "$d/srv/${a}" >>"$d/routes"
 }
-# $1 dest dir (the app tree)  $2 version → an Electron-shaped Etcher tree with a real
-# asar header (pickle: u32 4, u32 header size, u32 payload, u32 json len, json, pad).
+# $1 dest dir (the app tree)  $2 version  $3 layout (old|new, default old) → an
+# Electron-shaped Etcher tree with a real asar header (pickle: u32 4, u32 header size,
+# u32 payload, u32 json len, json, pad). new = the real v2.1.12 zip: the binary is
+# etcher, and balena-etcher + balenaEtcher are ABSOLUTE links into balena's CI runner,
+# dangling anywhere else.
 _mk_etcher_tree() {
+  local bin=balena-etcher l
+  [[ "${3:-old}" == new ]] && bin=etcher
   mkdir -p "$1/resources"
   # shellcheck disable=SC2016 # $T expands when the stub runs, not here
-  printf '#!/bin/sh\ntouch "$T/ran"\n' >"$1/balena-etcher" && chmod +x "$1/balena-etcher"
+  printf '#!/bin/sh\ntouch "$T/ran"\n' >"$1/${bin}" && chmod +x "$1/${bin}"
+  if [[ "${bin}" == etcher ]]; then
+    for l in balena-etcher balenaEtcher; do ln -s /home/runner/work/etcher/etcher/out/Etcher-linux-x64/etcher "$1/$l"; done
+  fi
   printf 'elf' >"$1/chrome-sandbox" && chmod 755 "$1/chrome-sandbox"
   python3 - "$1/resources/app.asar" "$2" <<'PY'
 import json, struct, sys
@@ -769,11 +778,14 @@ payload = 4 + len(hdr) + len(pad)
 open(sys.argv[1], "wb").write(struct.pack("<IIII", 4, payload + 4, payload, len(hdr)) + hdr + pad + pkg)
 PY
 }
-# $1 case dir  $2 version  $3 list the zip in SHA256SUMS? (1/0) → routes
+# $1 case dir  $2 version  $3 list the zip in SHA256SUMS? (1/0)  $4 layout (old|new,
+# default old: new = v2.1.12's Etcher-linux-x64-<v>.zip holding Etcher-linux-x64/) → routes
 _etcher_release() {
-  local d="$1" z="balenaEtcher-linux-x64-$2.zip" base="https://github.com/balena-io/etcher/releases/download/v$2"
-  _mk_etcher_tree "$d/src/balenaEtcher-linux-x64" "$2"
-  (cd "$d/src" && zip -qr "$d/srv/${z}" balenaEtcher-linux-x64)
+  local d="$1" top=balenaEtcher-linux-x64
+  [[ "${4:-old}" == new ]] && top=Etcher-linux-x64
+  local z="${top}-$2.zip" base="https://github.com/balena-io/etcher/releases/download/v$2"
+  _mk_etcher_tree "$d/src/${top}" "$2" "${4:-old}"
+  (cd "$d/src" && zip -qry "$d/srv/${z}" "${top}")
   {
     printf 'f8678185cbc76e51bc465607e001147a7c7239f31d21f2712fcc6e372bc29809  balena-etcher-%s-1.x86_64.rpm\n' "$2"
     [[ "$3" == 1 ]] && printf '%s  %s\n' "$(sha256sum "$d/srv/${z}" | cut -d' ' -f1)" "${z}"
@@ -898,6 +910,22 @@ if [[ ${RC} -ne 0 && "$(_fp "$d/opt/balena-etcher")" == "${before}" && ! -e "$d/
   ok "14o: a zip failing its sha256 never reaches sudo — setuid only ever lands on a checksummed sandbox"
 else
   ko "14o: rc=${RC} sudo called=$([[ -e "$d/sudo.log" ]] && cat "$d/sudo.log" || echo no): ${OUT}"
+fi
+
+# v2.1.12 layout (real zip, 2026-12-07): the asset is Etcher-linux-x64-<v>.zip and
+# balena-etcher is a link into balena's CI runner. The launcher and the shell aliases
+# exec <tree>/balena-etcher, so it must end up pointing at etcher, relatively.
+d="$(_fresh c14new balena_etcher GLOBAL_STACK_BALENA_ETCHER_VERSION v2.1.12)"
+_mk_etcher_tree "$d/opt/balena-etcher" 2.1.10 && chmod 4755 "$d/opt/balena-etcher/chrome-sandbox"
+_etcher_release "$d" 2.1.12 1 new
+_run "$d" --apply --only=balena_etcher
+t="$d/opt/balena-etcher"
+if [[ ${RC} -eq 0 && ! -e "$d/ran" && "$(readlink "$t/balena-etcher")" == etcher && "$(readlink "$t/balenaEtcher")" == etcher
+  && -x "$t/balena-etcher" && -f "$t/etcher" && ! -L "$t/etcher" ]] && grep -q 'INSTALLED.*balena_etcher v2.1.12' <<<"${OUT}" \
+  && grep -qx "Exec=$t/balena-etcher" "$d/apps/balena-etcher.desktop"; then
+  ok "14p: v2.1.12 layout (Etcher-linux-x64-<v>.zip) installed; dangling balena-etcher/balenaEtcher relinked to etcher, launcher resolves, binary never run"
+else
+  ko "14p: rc=${RC} links=$(readlink "$t/balena-etcher" 2>&1)|$(readlink "$t/balenaEtcher" 2>&1): ${OUT}"
 fi
 
 # aarch64: MeGit takes its aarch64 asset; Etcher (x86_64-only) is unsupported.

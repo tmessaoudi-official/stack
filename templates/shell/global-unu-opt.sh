@@ -317,7 +317,8 @@ _opt_megit_launcher() {
 }
 
 # ── Kind: etcher (balenaEtcher) ──────────────────────────────────────────────
-# Tree balenaEtcher-linux-x64/ (Electron, Linux x64 only); the pin is the tag,
+# Tree balenaEtcher-linux-x64/ (Etcher-linux-x64/ from v2.1.12; the extractor takes
+# either) (Electron, Linux x64 only); the pin is the tag,
 # read back from package.json inside resources/app.asar via the asar header —
 # never by running it. sha256 from the release's SHA256SUMS.Linux.x64.txt
 # (releases/download, not the API). The zip carries no icon (it is compiled into
@@ -337,18 +338,21 @@ _opt_etcher_installed() {
   [[ -f "${t}/resources/app.asar" ]] && _opt_etcher_version "$1" "${t}"
   return 0
 }
+# v2.1.12 renamed the asset balenaEtcher-linux-x64-<v>.zip → Etcher-linux-x64-<v>.zip
+# (v2.1.10 still has the old name): take whichever of the two the release's SHA256SUMS lists.
 _opt_etcher_resolve() { # $1 id $2 pin (vX.Y.Z)
-  local base="https://github.com/balena-io/etcher/releases/download/$2" zip="balenaEtcher-linux-x64-${2#v}.zip" sums sum
+  local base="https://github.com/balena-io/etcher/releases/download/$2" v="${2#v}" sums hit
   sums="$(curl -fsSL --retry 2 "${base}/SHA256SUMS.Linux.x64.txt")" || {
     _opt_err FAILED "$1: SHA256SUMS.Linux.x64.txt for $2 not downloadable"
     return 1
   }
-  sum="$(awk -v z="${zip}" '$2 == z { print $1; exit }' <<<"${sums}")"
-  [[ -n "${sum}" ]] || {
-    _opt_err FAILED "$1: SHA256SUMS.Linux.x64.txt for $2 does not list ${zip}"
+  hit="$(awk -v a="balenaEtcher-linux-x64-${v}.zip" -v b="Etcher-linux-x64-${v}.zip" \
+    '$2 == a || $2 == b { print $1 "\t" $2; exit }' <<<"${sums}")"
+  [[ -n "${hit}" ]] || {
+    _opt_err FAILED "$1: SHA256SUMS.Linux.x64.txt for $2 lists neither balenaEtcher-linux-x64-${v}.zip nor Etcher-linux-x64-${v}.zip"
     return 1
   }
-  printf '%s\t%s\n' "${base}/${zip}" "${sum}"
+  printf '%s/%s\t%s\n' "${base}" "${hit#*$'\t'}" "${hit%%$'\t'*}"
 }
 # Electron refuses to start unless <tree>/chrome-sandbox is root-owned setuid: its main
 # binary aborts with "The SUID sandbox helper binary was found, but is not configured
@@ -385,7 +389,22 @@ _opt_electron_prepare() { # $1 id $2 staged tree
     return 1
   fi
 }
-_opt_etcher_prepare() { _opt_electron_prepare "$@"; }
+# v2.1.12 ships balena-etcher and balenaEtcher as ABSOLUTE links into balena's CI runner
+# (/home/runner/work/etcher/…/etcher), dangling on any other machine; the binary is etcher.
+# The launcher and the shell aliases exec <tree>/balena-etcher, so a dangling one is pointed
+# at etcher, relatively. Staged tree, after the sha256 and version checks; a link that
+# resolves (older releases ship balena-etcher as the binary itself) is left alone.
+_opt_etcher_prepare() { # $1 id $2 staged tree
+  local l
+  for l in balena-etcher balenaEtcher; do
+    [[ -L "$2/${l}" && ! -e "$2/${l}" && -f "$2/etcher" && ! -L "$2/etcher" ]] || continue
+    if ! ln -sfn etcher "$2/${l}"; then
+      _opt_err FAILED "$1: cannot point the dangling ${l} at etcher — installed copy untouched"
+      return 1
+    fi
+  done
+  _opt_electron_prepare "$@"
+}
 _opt_vscode_prepare() { _opt_electron_prepare "$@"; }
 _opt_devin_prepare() { _opt_electron_prepare "$@"; }
 # The repair below hands a file in a user-writable tree to `sudo chmod 4755`, so it must only ever
