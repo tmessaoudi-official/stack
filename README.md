@@ -41,6 +41,20 @@ you add to it or change to load new local/distant servers
 # Compose
 Set `COMPOSE_FILE` in `.env.local` to select which services to start. See `make help` for syntax.
 
+# Fresh machine (new install or reinstalled OS)
+Clone to `/stack` (absolute paths are baked in), then, once per machine:
+
+1. `cp .env .env.local && bin/env-scan.sh`
+2. `/etc/hosts` + local registry: `templates/tips/docker-local-registry.md`
+3. Reserve the stack's host ports from the kernel's ephemeral range (needs sudo; survives reboots, NOT an OS reinstall):
+
+       bash /stack/templates/shell/global-unu-reserved-ports.sh --apply
+
+   Without it, any program's outbound connection can grab a stack port and `make up` fails with
+   `address already in use` while nothing listens (every `make up` WARNs when it is missing).
+   `global-unu.sh` runs it too: deploy all three `templates/shell/global-unu*.sh` to `~/.local/bin` together.
+   Check: `bash /stack/templates/shell/global-unu-reserved-ports.sh` prints `reserved ports in place`.
+
 # Up
 make up
 
