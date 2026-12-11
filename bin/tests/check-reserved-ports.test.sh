@@ -155,8 +155,171 @@ RC=$?
 [[ $RC -eq 2 ]] && ok "A8: unknown argument exits 2" || ko "A8: rc=$RC: $OUT"
 
 # A9: committed executable (core.fileMode=false would let the mode rot silently).
-MODE="$(git -C "${REPO_ROOT}" ls-files -s -- templates/shell/global-unu-reserved-ports.sh | cut -d' ' -f1)"
-[[ "$MODE" == "100755" ]] && ok "A9: index mode 100755" || ko "A9: index mode '${MODE:-untracked}' (want 100755: git update-index --chmod=+x)"
+# Index AND HEAD: with core.fileMode=false, `git commit -- <path>` rebuilds the entry from the
+# working tree and records 100644 even when the index says 100755 (it happened in c6cba86).
+mode_ok() { # <id> <path>
+  local idx head
+  idx="$(git -C "${REPO_ROOT}" ls-files -s -- "$2" | cut -d' ' -f1)"
+  head="$(git -C "${REPO_ROOT}" ls-tree HEAD -- "$2" | cut -d' ' -f1)"
+  if [[ "$idx" == "100755" && ( -z "$head" || "$head" == "100755" ) ]]; then ok "$1: mode 100755 (index, and HEAD when committed)"; else ko "$1: index '${idx:-untracked}' HEAD '${head:-none}' (want 100755: git update-index --chmod=+x, commit the index)"; fi
+}
+mode_ok A9 templates/shell/global-unu-reserved-ports.sh
+mode_ok A9t bin/tests/check-reserved-ports.test.sh
+
+section "B. check-reserved-ports.sh (the up preflight)"
+
+CHECK="${REPO_ROOT}/bin/check-reserved-ports.sh"
+if [[ -f "${CHECK}" ]]; then ok "B0: script exists"; else ko "B0: ${CHECK} missing — every B case below is red for that reason"; fi
+
+# A fixture: env file, ephemeral-range file, reserved-ports file, and a fake apply
+# script carrying the _GS_RP_RANGES line the checker reads.
+check_fixture() { # <reserved value>
+  local d
+  d="$(newtmp)"
+  printf '32768\t60999\n' >"$d/port_range"
+  printf '%s\n' "$1" >"$d/reserved"
+  printf '#!/usr/bin/env bash\n_GS_RP_RANGES="41700-41899,42700-42899"\n' >"$d/global-unu-reserved-ports.sh"
+  printf '%s\n' "$d"
+}
+run_check() { # <fixture> [env file]
+  _GS_CRP_ENV_FILE="${2:-$1/env}" _GS_CRP_PORT_RANGE_FILE="$1/port_range" \
+    _GS_CRP_RESERVED_FILE="$1/reserved" _GS_CRP_APPLY_SCRIPT="$1/global-unu-reserved-ports.sh" \
+    bash "${CHECK}" 2>&1
+}
+
+# B1: every configured port reserved → silent, exit 0.
+D="$(check_fixture "41700-41899,42700-42899")"
+printf 'GLOBAL_STACK_LOCAL_HTTP_PORT_11700=41700:\nGLOBAL_STACK_MYSQL26_PORT_3306=42708:\n' >"$D/env"
+OUT="$(run_check "$D")"
+RC=$?
+[[ $RC -eq 0 ]] && ok "B1a: fully reserved → exit 0" || ko "B1a: rc=$RC"
+[[ -z "$OUT" ]] && ok "B1b: fully reserved → silent" || ko "B1b: output: $OUT"
+
+# B2: nothing reserved → WARN naming each var and port, the fix, exit 0 (never blocks up).
+D="$(check_fixture "")"
+printf 'GLOBAL_STACK_LOCAL_HTTP_PORT_11700=41700:\nGLOBAL_STACK_MYSQL26_PORT_3306=42708:\n' >"$D/env"
+OUT="$(run_check "$D")"
+RC=$?
+[[ $RC -eq 0 ]] && ok "B2a: unreserved → still exit 0 (non-fatal preflight)" || ko "B2a: rc=$RC"
+grep -q 'GLOBAL_STACK_LOCAL_HTTP_PORT_11700=41700' <<<"$OUT" && grep -q 'GLOBAL_STACK_MYSQL26_PORT_3306=42708' <<<"$OUT" \
+  && ok "B2b: WARN names every unreserved var=port" || ko "B2b: output: $OUT"
+grep -q 'global-unu-reserved-ports.sh --apply' <<<"$OUT" && ok "B2c: WARN gives the fix command" || ko "B2c: output: $OUT"
+grep -q "$D/env" <<<"$OUT" && ok "B2d: WARN names the env file it read" || ko "B2d: output: $OUT"
+grep -q 'address already in use' <<<"$OUT" && ok "B2e: WARN says what it costs" || ko "B2e: output: $OUT"
+
+# B3: partial reservation → only the uncovered port is named.
+D="$(check_fixture "41700-41799")"
+printf 'GLOBAL_STACK_A_PORT_1=41750:\nGLOBAL_STACK_B_PORT_2=41850:\n' >"$D/env"
+OUT="$(run_check "$D")"
+grep -q 'GLOBAL_STACK_B_PORT_2=41850' <<<"$OUT" && ! grep -q 'GLOBAL_STACK_A_PORT_1' <<<"$OUT" \
+  && ok "B3: partial reservation → only the uncovered port" || ko "B3: output: $OUT"
+
+# B4: ports outside the ephemeral range (80, 443, a bare 5000) are never named.
+D="$(check_fixture "")"
+printf 'GLOBAL_STACK_HTTP_PORT_8080=80:\nGLOBAL_STACK_HTTPS_PORT_8443=443:\nGLOBAL_STACK_REG_PORT_5000=5000\n' >"$D/env"
+OUT="$(run_check "$D")"
+[[ -z "$OUT" ]] && ok "B4: ports below the ephemeral range → silent" || ko "B4: output: $OUT"
+
+# B5: the kernel's list syntax: singles and ranges, comma-separated.
+D="$(check_fixture "41700,41702-41703")"
+printf 'GLOBAL_STACK_A_PORT_1=41700:\nGLOBAL_STACK_B_PORT_2=41701:\nGLOBAL_STACK_C_PORT_3=41703:\n' >"$D/env"
+OUT="$(run_check "$D")"
+grep -q 'GLOBAL_STACK_B_PORT_2=41701' <<<"$OUT" && ! grep -qE 'GLOBAL_STACK_(A_PORT_1|C_PORT_3)' <<<"$OUT" \
+  && ok "B5: single-port and range entries both honoured" || ko "B5: output: $OUT"
+
+# B6: a HOST RANGE value (A-B:) is expanded — one uncovered port in it names the var.
+D="$(check_fixture "42700-42760")"
+printf 'GLOBAL_STACK_LOCALSTACK_LOCALSTACK_PORT_4510_4559=42731-42780:\n' >"$D/env"
+OUT="$(run_check "$D")"
+grep -q 'GLOBAL_STACK_LOCALSTACK_LOCALSTACK_PORT_4510_4559=42731-42780' <<<"$OUT" \
+  && ok "B6a: host range partly unreserved → named" || ko "B6a: output: $OUT"
+D="$(check_fixture "42700-42899")"
+printf 'GLOBAL_STACK_LOCALSTACK_LOCALSTACK_PORT_4510_4559=42731-42780:\n' >"$D/env"
+OUT="$(run_check "$D")"
+[[ -z "$OUT" ]] && ok "B6b: host range fully reserved → silent" || ko "B6b: output: $OUT"
+
+# B7: vacuity — an env file with no host-port value is reported, not passed as clean.
+D="$(check_fixture "")"
+printf 'GLOBAL_STACK_VERSION=2_0_0_local\nGLOBAL_STACK_EMPTY_PORT_1=\n' >"$D/env"
+OUT="$(run_check "$D")"
+RC=$?
+grep -qi 'no host-port value' <<<"$OUT" && ok "B7a: zero ports found → said so" || ko "B7a: output: $OUT"
+[[ $RC -eq 0 ]] && ok "B7b: zero ports → exit 0" || ko "B7b: rc=$RC"
+
+# B8: unreadable kernel files → said so, exit 0.
+D="$(check_fixture "")"
+printf 'GLOBAL_STACK_A_PORT_1=41700:\n' >"$D/env"
+OUT="$(_GS_CRP_ENV_FILE="$D/env" _GS_CRP_PORT_RANGE_FILE="$D/nope" _GS_CRP_RESERVED_FILE="$D/nope2" \
+  _GS_CRP_APPLY_SCRIPT="$D/global-unu-reserved-ports.sh" bash "${CHECK}" 2>&1)"
+RC=$?
+grep -qi 'cannot read' <<<"$OUT" && [[ $RC -eq 0 ]] && ok "B8: unreadable /proc files → said so, exit 0" || ko "B8: rc=$RC: $OUT"
+
+# B9: a port outside the ranges the apply script reserves gets a DIFFERENT fix:
+# running the script would not cover it.
+D="$(check_fixture "41700-41899,42700-42899")"
+printf 'GLOBAL_STACK_ODD_PORT_1=50000:\n' >"$D/env"
+OUT="$(run_check "$D")"
+grep -q 'GLOBAL_STACK_ODD_PORT_1=50000' <<<"$OUT" && grep -qi 'outside the ranges' <<<"$OUT" \
+  && ok "B9a: port outside the script's ranges → named with the extend-or-renumber fix" || ko "B9a: output: $OUT"
+grep -q 'global-unu-reserved-ports.sh --apply' <<<"$OUT" && ko "B9b: told to run --apply, which would not cover it: $OUT" || ok "B9b: no misleading --apply for it"
+
+# B10: comments, quotes and spaces around values; last definition wins.
+D="$(check_fixture "41701")"
+printf 'GLOBAL_STACK_A_PORT_1=41700:  # a note\nGLOBAL_STACK_B_PORT_2="41702:"\nGLOBAL_STACK_C_PORT_3=41709:\nGLOBAL_STACK_C_PORT_3=41701:\n' >"$D/env"
+OUT="$(run_check "$D")"
+grep -q 'GLOBAL_STACK_A_PORT_1=41700' <<<"$OUT" && grep -q 'GLOBAL_STACK_B_PORT_2=41702' <<<"$OUT" \
+  && ok "B10a: commented and quoted values parsed" || ko "B10a: output: $OUT"
+grep -q 'GLOBAL_STACK_C_PORT_3' <<<"$OUT" && ko "B10b: an overridden earlier definition was checked: $OUT" || ok "B10b: last definition wins"
+
+# B11: the default env file resolves from the SCRIPT's location, not the cwd (a relative
+# default would make the check vacuous from any other directory).
+D="$(check_fixture "")"
+if [[ -f "${REPO_ROOT}/.env.local" ]]; then WANT_ENV="${REPO_ROOT}/.env.local"; else WANT_ENV="${REPO_ROOT}/.env"; fi
+OUT="$(cd / && _GS_CRP_PORT_RANGE_FILE="$D/port_range" _GS_CRP_RESERVED_FILE="$D/reserved" bash "${CHECK}" 2>&1)"
+grep -qF -e "${WANT_ENV}" <<<"$OUT" && ok "B11: from cwd=/ it reads ${WANT_ENV}" || ko "B11: output: $OUT"
+
+# B12: the real apply script's ranges are what the checker reads by default.
+D="$(check_fixture "")"
+printf 'GLOBAL_STACK_A_PORT_1=41700:\n' >"$D/env"
+OUT="$(_GS_CRP_ENV_FILE="$D/env" _GS_CRP_PORT_RANGE_FILE="$D/port_range" _GS_CRP_RESERVED_FILE="$D/reserved" bash "${CHECK}" 2>&1)"
+grep -q 'global-unu-reserved-ports.sh --apply' <<<"$OUT" && ok "B12: default apply script found, 41700 inside its ranges" || ko "B12: output: $OUT"
+
+mode_ok B13 bin/check-reserved-ports.sh
+
+section "C. wiring: Makefile and global-unu.sh"
+
+MK="${REPO_ROOT}/Makefile"
+for t in up up-build up-build-force-recreate; do
+  if grep -qE "^${t}:.*[[:space:]]check-reserved-ports([[:space:]]|$)" "${MK}"; then ok "C1-${t}: '${t}' runs check-reserved-ports first"; else ko "C1-${t}: '${t}' lacks the check-reserved-ports prerequisite"; fi
+done
+grep -qE '^\.PHONY:.*check-reserved-ports' "${MK}" && ok "C2: check-reserved-ports is .PHONY" || ko "C2: not in the first .PHONY line"
+grep -qE '^check-reserved-ports:' "${MK}" && grep -q 'bin/check-reserved-ports.sh' <<<"$(grep -A1 -E '^check-reserved-ports:' "${MK}")" \
+  && ok "C3: target runs bin/check-reserved-ports.sh" || ko "C3: no check-reserved-ports target running the script"
+
+# C4: the shipped global-unu.sh block, extracted by anchor (never by line number), run
+# next to a stub sibling: it calls --apply, fails global-unu.sh on failure or absence.
+UNU="${REPO_ROOT}/templates/shell/global-unu.sh"
+HOOK="$(sed -n '/^# >>> gs-reserved-ports/,/^# <<< gs-reserved-ports/p' "${UNU}")"
+if [[ "$(grep -c . <<<"${HOOK}")" -ge 4 ]]; then ok "C4-: block extracted"; else ko "C4-: no '# >>> gs-reserved-ports' block in global-unu.sh — every C4x is vacuous"; fi
+D="$(newtmp)"
+printf '%s\n' "${HOOK}" >"$D/global-unu.sh"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >"%s/args"\nexit 0\n' "$D" >"$D/global-unu-reserved-ports.sh"
+OUT="$(cd / && env -i PATH=/usr/bin:/bin bash "$D/global-unu.sh" 2>&1)"
+RC=$?
+[[ $RC -eq 0 && "$(cat "$D/args" 2>/dev/null)" == "--apply" ]] && ok "C4a: runs the sibling with --apply" || ko "C4a: rc=$RC args='$(cat "$D/args" 2>&1)': $OUT"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$D/global-unu-reserved-ports.sh"
+OUT="$(cd / && env -i PATH=/usr/bin:/bin bash "$D/global-unu.sh" 2>&1)"
+RC=$?
+[[ $RC -ne 0 ]] && grep -q 'global-unu-reserved-ports.sh' <<<"$OUT" && ok "C4b: a failing sibling fails global-unu.sh, named" || ko "C4b: rc=$RC: $OUT"
+rm -f "$D/global-unu-reserved-ports.sh"
+OUT="$(cd / && env -i PATH=/usr/bin:/bin bash "$D/global-unu.sh" 2>&1)"
+RC=$?
+[[ $RC -ne 0 ]] && grep -q 'not found' <<<"$OUT" && ! grep -q 'reported a failure' <<<"$OUT" \
+  && ok "C4c: a missing sibling fails global-unu.sh at its own check, named" || ko "C4c: rc=$RC: $OUT"
+# C5: it runs BEFORE gs-unu-opt, so a failed multi-GB IDE download cannot skip it.
+RP_LINE="$(grep -n '^# >>> gs-reserved-ports' "${UNU}" | cut -d: -f1)"
+OPT_LINE="$(grep -n '^# >>> gs-unu-opt' "${UNU}" | cut -d: -f1)"
+[[ -n "$RP_LINE" && -n "$OPT_LINE" && "$RP_LINE" -lt "$OPT_LINE" ]] && ok "C5: gs-reserved-ports runs before gs-unu-opt" || ko "C5: order rp=${RP_LINE:-none} opt=${OPT_LINE:-none}"
 
 printf '\n'
 if [[ $FAIL -eq 0 ]]; then

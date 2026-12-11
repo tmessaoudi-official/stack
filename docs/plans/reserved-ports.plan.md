@@ -43,12 +43,14 @@ Slice B — keep it from regressing:
 <!-- progress-block v1 -->
 | # | Step | Size | State | Evidence | Files |
 |---|------|------|-------|----------|-------|
-| A | apply script + tests, developer runs it, probe green, stack up | M | todo | - | templates/shell/global-unu-reserved-ports.sh, bin/tests/check-reserved-ports.test.sh |
-| B | preflight check + Makefile + global-unu.sh + docs | M | todo | - | bin/check-reserved-ports.sh, Makefile, templates/shell/global-unu.sh, CLAUDE.md, .claude/rules/host-tooling.md |
+| A | apply script + tests, developer runs it, probe green, stack up | M | done | c6cba86 | templates/shell/global-unu-reserved-ports.sh, bin/tests/check-reserved-ports.test.sh |
+| B | preflight check + Makefile + global-unu.sh + docs | M | done | - | bin/check-reserved-ports.sh, Makefile, templates/shell/global-unu.sh, CLAUDE.md, .claude/rules/host-tooling.md |
 <!-- /progress-block -->
 ### Blocked
 ### Needs input
 ### Needs research
 ### Fragile
 ### Known issues
+- c6cba86 committed both new scripts as 100644: with `core.fileMode=false`, `git commit -- <paths>` rebuilds entries from the working tree and drops a staged `--chmod=+x`. Fixed in the Slice B commit (committed from the index); A9/A9t/B13 now check HEAD's mode as well as the index's.
+- CLAUDE.md has no Testing-list line for `check-reserved-ports.test.sh`: the 62,000-char ceiling (`claude-rules-paths.test.sh` § 4) left room for one index line only, so the suite is documented in `.claude/rules/host-tooling.md` (which now loads for the three new files).
 - Whether Docker's own dynamic host-port allocation (`-P`, `"0:..."`) honours `ip_local_reserved_ports` is unverified; the stack publishes fixed ports only, so it does not affect this fix.

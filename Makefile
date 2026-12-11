@@ -48,7 +48,7 @@ SERVICES_SH := 01postgres19 01redis 01valkey 02dpage-pgadmin4
 
 SERVICES_ALL := $(SERVICES_SHELL) $(SERVICES_SH)
 
-.PHONY: help mkdir-p touch create-paths generate-buildx docker-cli create-buildx-builder check-image-versions check-installed check-compose \
+.PHONY: help mkdir-p touch create-paths generate-buildx docker-cli create-buildx-builder check-image-versions check-reserved-ports check-installed check-compose \
 	start-local-registry ensure-local-registry build up up-build up-build-force-recreate down \
 	down-n-rebuild down-n-rebuild-force-recreate rebuild rebuild-force-recreate \
 	down-n-up exec restart health wait-healthy save commit restore log-follow hard-restart destroy soft-restart \
@@ -258,6 +258,15 @@ build: create-paths ensure-local-registry generate-buildx
 check-image-versions:
 	@bash bin/check-image-versions.sh || true
 
+# Non-fatal host-side preflight of every `up*` target: WARNs when a configured host port
+# sits in the kernel's ephemeral range without being in ip_local_reserved_ports — any
+# program's outbound socket can then take it as its source port and docker fails with
+# "address already in use" (2026-12-11: 01caddy on 41700, 30 services left Created).
+# Fix: templates/shell/global-unu-reserved-ports.sh --apply (global-unu.sh runs it).
+# Read-only, always exits 0; `|| true` is the second guard, as for check-image-versions.
+check-reserved-ports:
+	@bash bin/check-reserved-ports.sh || true
+
 # Which .env.local pins are actually INSTALLED (tools/versions markers + artifacts) and what
 # each pending one needs (make up / restart / rebuild). Read-only; exits 1 on BROKEN, FAILED
 # or CONFLICT. bin/env-installed.sh --help, docs/plans/installed-vs-pinned.plan.md Part 3.
@@ -290,13 +299,13 @@ check-compose:
 # `up` fail on an unparseable compose project, and it fired AFTER down-n-up's
 # down (panel rounds 3-4): check-compose does that job, strictly, and the
 # composites run it before their down.
-up: create-paths ensure-local-registry check-compose check-image-versions
+up: create-paths ensure-local-registry check-compose check-image-versions check-reserved-ports
 	rm -rf ${BUILDX_BAKE_FILE} ${COMPOSE_FULL_FILE}
 	GLOBAL_STACK_DOCKER_CLI_NO_COMPOSE_BAKE="false" $(MAKE) GLOBAL_STACK_DOCKER_CLI_EXEC="up" GLOBAL_STACK_DOCKER_CLI_EXEC_FLAGS="--remove-orphans --detach" GLOBAL_STACK_DOCKER_CLI="docker compose" GLOBAL_STACK_DOCKER_CLI_FLAGS="--env-file ${GLOBAL_STACK_DOCKER_CLI_DOT_ENV}" docker-cli --silent --ignore-errors --keep-going --warn-undefined-variables
-up-build: create-paths ensure-local-registry generate-buildx
+up-build: create-paths ensure-local-registry generate-buildx check-reserved-ports
 	rm -rf ${BUILDX_BAKE_FILE} ${COMPOSE_FULL_FILE}
 	GLOBAL_STACK_DOCKER_CLI_NO_COMPOSE_BAKE="false" $(MAKE) GLOBAL_STACK_DOCKER_CLI_EXEC="up" GLOBAL_STACK_DOCKER_CLI_EXEC_FLAGS="--remove-orphans --detach --build" GLOBAL_STACK_DOCKER_CLI="docker compose" GLOBAL_STACK_DOCKER_CLI_FLAGS="--env-file ${GLOBAL_STACK_DOCKER_CLI_DOT_ENV}" docker-cli --silent --ignore-errors --keep-going --warn-undefined-variables
-up-build-force-recreate: create-paths ensure-local-registry generate-buildx
+up-build-force-recreate: create-paths ensure-local-registry generate-buildx check-reserved-ports
 	rm -rf ${BUILDX_BAKE_FILE} ${COMPOSE_FULL_FILE}
 	GLOBAL_STACK_DOCKER_CLI_NO_COMPOSE_BAKE="false" $(MAKE) GLOBAL_STACK_DOCKER_CLI_EXEC="up" GLOBAL_STACK_DOCKER_CLI_EXEC_FLAGS="--remove-orphans --detach --build --force-recreate --always-recreate-deps" GLOBAL_STACK_DOCKER_CLI="docker compose" GLOBAL_STACK_DOCKER_CLI_FLAGS="--env-file ${GLOBAL_STACK_DOCKER_CLI_DOT_ENV}" docker-cli --silent --ignore-errors --keep-going --warn-undefined-variables
 down:

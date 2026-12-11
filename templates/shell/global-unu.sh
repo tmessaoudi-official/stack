@@ -480,6 +480,24 @@ fi
 # change python 3 path in podman compose
 # sed -i "s|\/usr\/bin\/python3|${GLOBAL_STACK_PYENV_ROOT}/versions/${GLOBAL_STACK_PYTHON3_VERSION}/bin/python3|g" ~/.local/bin/podman-compose
 
+# >>> gs-reserved-ports — keep the stack's host ports (41700-41899, 42700-42899) out of the
+# kernel's ephemeral source-port range, so another program's outbound socket can never hold
+# one when docker binds it (2026-12-11: 01caddy failed on 41700, `up` left 30 services
+# Created). The script is deployed NEXT TO this one (templates/shell and ~/.local/bin) and
+# runs BEFORE gs-unu-opt, so a failed IDE download cannot skip it. No set -e here: stop
+# explicitly. Plan: /stack/docs/plans/reserved-ports.plan.md
+_gs_unu_rp="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/global-unu-reserved-ports.sh"
+if [[ ! -f "${_gs_unu_rp}" ]]; then
+	echo "global-unu-reserved-ports.sh not found next to global-unu.sh (${_gs_unu_rp}) — stack host ports NOT reserved"
+	exit 1
+fi
+if ! bash "${_gs_unu_rp}" --apply; then
+	echo "global-unu-reserved-ports.sh reported a failure — see its output above"
+	exit 1
+fi
+unset _gs_unu_rp
+# <<< gs-reserved-ports
+
 # >>> gs-unu-opt — the tools under /opt/$USER (IDEs, task, bat, sonar-scanner-cli): pins,
 # installs and launchers live in global-unu-opt.sh, deployed NEXT TO this script
 # (templates/shell and ~/.local/bin). This script has no set -e, so a failure must stop
